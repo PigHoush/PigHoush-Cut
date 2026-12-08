@@ -179,6 +179,8 @@ qss 是生成物：`assets/theme_dark.qss` / `theme_light.qss` 由 `tools/make_t
 
 完整的版本记录见 [CHANGELOG.md](CHANGELOG.md)。
 
-**最新：v0.7.109** · 特效 17 → 18 种：**泛光（真 bloom）**。`split → gblur(σ=24) → blend=screen` 在 RGB（`gbrp`）里合，`FX_CHAINS` 从只支持线性链扩成支持多 pad 链；V2 叠层保留原 alpha，轮廓不糊。审计 18/18 PASS，证据图 [docs/v0.7.109.png](docs/v0.7.109.png)。
+**最新：v0.7.110** · 基础剪辑实测修复：**一次分割只压一条撤销**。`split_at_playhead()` 原来逐段 `push`，带原声的素材按一次 `Ctrl+B` 要按两次 `Ctrl+Z` 才回得去；现在多段 `SplitClip` 打包成 `Group("分割 N 段")`。真主窗探针 32/32 PASS，冒烟 61/61。渲染链未变。
+
+**前序：v0.7.109** · 特效 17 → 18 种：**泛光（真 bloom）**。`split → gblur(σ=24) → blend=screen` 在 RGB（`gbrp`）里合，`FX_CHAINS` 从只支持线性链扩成支持多 pad 链；V2 叠层保留原 alpha，轮廓不糊。审计 18/18 PASS，证据图 [docs/v0.7.109.png](docs/v0.7.109.png)。
 
 **前序：v0.7.108** · 转场 15 → 18 种（故障抖动 / 缩放 · 轻推 / 缩放 · 冲击），特效 15 → 17 种（扫描线 / 光晕）；审计 16/16 PASS，证据图 [docs/v0.7.108.png](docs/v0.7.108.png)。

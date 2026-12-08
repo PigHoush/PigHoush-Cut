@@ -53,6 +53,7 @@ tools/_*.txt
 !tools/_audit_transfx2_1208.py
 !tools/_shot_v07108.py
 !tools/_smoke_keyscheme.py
+!tools/_smoke_basicedit.py
 !tools/_audit_bloom_1208.py
 !tools/_shot_v07109.py
 !tools/run_all_checks_timeout.ps1
