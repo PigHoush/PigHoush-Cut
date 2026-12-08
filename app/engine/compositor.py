@@ -38,6 +38,8 @@ from . import beautyface as _bf
 from ..model.project import (BLEND_MODES, SPEED_BLOCKS, SPEED_MIN, PITCH_MIN,
                              PITCH_MAX, denoise_params, XFADE_BLACK,
                              XFADE_DISSOLVE, XFADE_FLASH, XFADE_PUSH, XFADE_WIPE,
+                             XFADE_SHAPE, XFADE_CIRCLE, XFADE_CENTER,
+                             XFADE_DIAG_TL, XFADE_DIAG_TR,
                              bg_fill_of, canvas_of, chroma_of)
 
 CANVAS_W, CANVAS_H, FPS = 1920, 1080, 25
@@ -58,7 +60,7 @@ def _set_project_fps(project) -> int:
 
 # 缓存键必须含引擎版本：滤镜链改了但模型字段没变时，若签名不含版本，
 # 会直接命中旧代理片 —— 实测加黑场转场后预览仍是旧的双段叠化画面。
-ENGINE_TAG = "v0.7.105"  # v0.7.105 调色后接 gradfun 去 8bit 台阶；v0.7.104 美颜追脸扩到变速/裁剪/翻转；v0.7.103 分段裁切音频按源起点取数
+ENGINE_TAG = "v0.7.107"  # v0.7.107 转场加圆形扩散 / 中心展开 / 斜擦×2，特效加颗粒 / 色差 / 马赛克 / 旧胶片；v0.7.106 播放器轮询播放 33ms/暂停 150ms（画面不变，仍按惯例升版）；v0.7.105 调色后接 gradfun 去 8bit 台阶；v0.7.104 美颜追脸扩到变速/裁剪/翻转
 
 
 def _sigjson(obj) -> str:
@@ -140,6 +142,15 @@ FX_CHAINS = {
     "dream": "gblur=sigma=2.0,eq=brightness=0.04",
     # 褪色：降饱和 + 抬暗部（胶片感）
     "fade": "eq=saturation=0.55:contrast=0.9:brightness=0.06",
+    # ---- v0.7.107：+4 种，都是单节点或线性两节点，不吃输入尺寸 ----
+    # 颗粒：逐帧变化的时域噪声（allf=t），12 是「看得出但不脏」的档
+    "grain": "noise=alls=12:allf=t",
+    # 色差：红/蓝水平反向错位，模拟镜头色散（3px 在 1080p 明显、边缘不糊）
+    "chroma": "rgbashift=rh=3:bh=-3",
+    # 马赛克：整帧按 24×24 取均值块（pixelize 自带 avg 模式，不用改分辨率）
+    "mosaic": "pixelize=w=24:h=24",
+    # 旧胶片：复古曲线 + 轻颗粒，比 sepia 更「脏」一档
+    "oldfilm": "curves=preset=vintage,noise=alls=8:allf=t",
 }
 
 # 非溶解转场的「过渡色」：淡出到该色 / 从该色淡入
@@ -178,15 +189,35 @@ def _push_off(kind: str, st: float, d: float, w: int, h: int,
 
 def _wipe_lum(kind: str, st: float, d: float, w: int, h: int,
               feather: int = 16) -> str:
-    """擦除的 alpha 表达式（0~255）：一条随时间平移的软边。
+    """擦除 / 形状揭幕的 alpha 表达式（0~255）。
 
-    边界位置 q = p × 屏宽（轴向），边界前全不透明、边界后全透明，
+    擦除族：一条随时间平移的软边，边界前全不透明、边界后全透明，
     中间 feather 像素做线性过渡，避免锯齿。
+    形状族（v0.7.107）：圆形 / 方形从中心铺开，对角线擦除从角上铺开，
+    同样是「已揭开处 alpha=255、未揭开处 0、边界 feather 像素过渡」。
     """
+    p = f"min(1,max(0,(T-{st:.4f})/{d:.4f}))"
+    mode = XFADE_SHAPE.get(kind)
+    if mode == "circle":
+        cx, cy = w / 2.0, h / 2.0
+        rmax = math.hypot(cx, cy)
+        r = f"(({p})*{rmax:.2f})"
+        dist = f"sqrt(pow(X-{cx:.2f}\\,2)+pow(Y-{cy:.2f}\\,2))"
+        return f"min(255,max(0,255*(({r})-{dist})/{feather}))"
+    if mode == "center":
+        # 切比雪夫距离 = 方框从中心向外扩，到 p=1 时刚好包住四角
+        cx, cy = w / 2.0, h / 2.0
+        half = max(cx, cy)
+        r = f"(({p})*{half:.2f})"
+        dist = f"max(abs(X-{cx:.2f}),abs(Y-{cy:.2f}))"
+        return f"min(255,max(0,255*(({r})-{dist})/{feather}))"
+    if mode in ("diag_tl", "diag_tr"):
+        q = f"(({p})*{w + h})"
+        coord = "(X+Y)" if mode == "diag_tl" else f"({w}-X+Y)"
+        return f"min(255,max(0,255*(({q})-{coord})/{feather}))"
     axis, dr = XFADE_WIPE[kind]
     size = w if axis == "x" else h
     coord = "X" if axis == "x" else "Y"
-    p = f"min(1,max(0,(T-{st:.4f})/{d:.4f}))"
     q = f"({p}*{size})"
     if dr > 0:
         return f"min(255,max(0,255*(({q})-{coord})/{feather}))"
@@ -2250,8 +2281,10 @@ class Compositor(QObject):
                     yb = f"({yb}+{push_y})"
                 x, y = xb, yb
 
-                # ---- v0.7.3 擦除转场：本段作为「新段」时，用移动软边 alpha 揭开 ----
-                if prev_c is not None and prev_c.xfade in XFADE_WIPE and prev_c.xfade_dur > 0:
+                # ---- v0.7.3 擦除转场 / v0.7.107 形状揭幕：本段作为「新段」时用 alpha 揭开 ----
+                if (prev_c is not None and prev_c.xfade_dur > 0
+                        and (prev_c.xfade in XFADE_WIPE
+                             or prev_c.xfade in XFADE_SHAPE)):
                     d = min(prev_c.xfade_dur, c.dur) / _fps()
                     # 擦除作用在「片段自身画幅」上（V1 满画布即整屏；画中画则在其矩形内）
                     expr = _wipe_lum(prev_c.xfade, c.start / _fps(), d, sw, sh)

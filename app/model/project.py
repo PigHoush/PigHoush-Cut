@@ -23,6 +23,11 @@ XFADE_WIPE_LR = "wipe_lr"
 XFADE_WIPE_RL = "wipe_rl"
 XFADE_WIPE_TB = "wipe_tb"
 XFADE_WIPE_BT = "wipe_bt"
+# 4) 形状揭幕族（v0.7.107）：alpha 掩膜按形状扩张，不走滑动位移
+XFADE_CIRCLE = "circle_open"
+XFADE_CENTER = "center_open"
+XFADE_DIAG_TL = "diag_tl"
+XFADE_DIAG_TR = "diag_tr"
 
 XFADE_NAMES = {
     XFADE_DISSOLVE: "交叉溶解",
@@ -36,6 +41,10 @@ XFADE_NAMES = {
     XFADE_WIPE_RL: "擦除 · 右→左",
     XFADE_WIPE_TB: "擦除 · 上→下",
     XFADE_WIPE_BT: "擦除 · 下→上",
+    XFADE_CIRCLE: "圆形扩散",
+    XFADE_CENTER: "中心展开",
+    XFADE_DIAG_TL: "斜擦 · ↖→↘",
+    XFADE_DIAG_TR: "斜擦 · ↗→↙",
 }
 
 # 需要「两段同期滑动」的推移族：out 方向 = 旧段移动方向，in = 新段入画方向
@@ -51,6 +60,13 @@ XFADE_WIPE = {
     XFADE_WIPE_RL: ("x", -1.0),
     XFADE_WIPE_TB: ("y", +1.0),
     XFADE_WIPE_BT: ("y", -1.0),
+}
+# 形状揭幕族：alpha 掩膜按几何形状从中心/角上铺开，engine 侧按 mode 拼 geq
+XFADE_SHAPE = {
+    XFADE_CIRCLE: "circle",
+    XFADE_CENTER: "center",
+    XFADE_DIAG_TL: "diag_tl",
+    XFADE_DIAG_TR: "diag_tr",
 }
 
 # 剪映式混合模式 → ffmpeg blend 的 all_mode。
@@ -182,6 +198,11 @@ FX_NAMES = {
     "sharpen": "锐化",
     "dream": "梦幻",
     "fade": "褪色",
+    # ---- v0.7.107 特效扩充 ----
+    "grain": "颗粒",
+    "chroma": "色差",
+    "mosaic": "马赛克",
+    "oldfilm": "旧胶片",
 }
 
 # 轨道类型 → (底色, 文字色)，沿用设计稿的轨道配色

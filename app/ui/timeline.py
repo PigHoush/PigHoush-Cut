@@ -231,9 +231,18 @@ class TimelineView(QWidget):
         # 索引 / 概览缓存：避免每帧遍历 1500 段
         self._idx: dict[str, list[int]] = {}
         self._maxdur: dict[str, int] = {}
+        self._row_map: dict[int, int] = {}     # v0.7.106 clip.id → 行号（_index 时重建）
         self._ov: dict[str, list[tuple[int, int]]] = {}
         self._ov_pps = 0.0
         self._dirty = True
+        # v0.7.106 行几何缓存：row_top/row_height 原来每次都跑 sum()，重绘时被调上万次
+        self._row_sig: tuple | None = None
+        self._row_tops: list[int] = []
+        self._row_hs: list[int] = []
+        # v0.7.106 字体/省略文本缓存（drawText 与 elidedText 在 profile 里排前几）
+        self._fonts: dict[tuple, QFont] = {}
+        self._elide: dict[tuple, str] = {}
+        self._last_dirty = None                # 上一次 paintEvent 的脏矩形（调试用）
 
         self.sbar = QScrollBar(Qt.Horizontal, self)
         self.sbar.setFixedHeight(SCROLL_H)
@@ -274,14 +283,38 @@ class TimelineView(QWidget):
     def frame_to_x(self, f: int) -> float:
         return HEAD_W + f / self.fps * self.px_per_sec - self.scroll_x
 
-    def row_height(self, i: int) -> int:
+    def _row_geom(self):
+        """v0.7.106：行高/行顶一次算好缓存起来（原来 row_top 每次都 sum 全轨）。"""
+        if not hasattr(self, "_row_sig"):
+            self._row_sig = None
+            self._row_tops = []
+            self._row_hs = []
         rows = self.rows()
-        if 0 <= i < len(rows):
-            return max(TRACK_H_MIN, min(TRACK_H_MAX, int(getattr(rows[i], "height", ROW_H))))
+        sig = tuple(int(getattr(r, "height", ROW_H)) for r in rows)
+        if sig != getattr(self, "_row_sig", None):
+            tops, hs = [], []
+            t = RULER_H
+            for h in sig:
+                hh = max(TRACK_H_MIN, min(TRACK_H_MAX, int(h)))
+                tops.append(t)
+                hs.append(hh)
+                t += hh
+            self._row_sig, self._row_tops, self._row_hs = sig, tops, hs
+        return self._row_tops, self._row_hs
+
+    def row_height(self, i: int) -> int:
+        tops, hs = self._row_geom()
+        if 0 <= i < len(hs):
+            return hs[i]
         return ROW_H
 
     def row_top(self, i: int) -> int:
-        return RULER_H + sum(self.row_height(j) for j in range(max(0, i)))
+        tops, _hs = self._row_geom()
+        if 0 <= i < len(tops):
+            return tops[i]
+        if i <= 0:
+            return RULER_H
+        return tops[-1] + _hs[-1] if tops else RULER_H
 
     def rows_bottom(self) -> int:
         return self.row_top(len(self.rows()))
@@ -540,9 +573,14 @@ class TimelineView(QWidget):
             eff.play()
 
     # ---------------- 绘制 ----------------
-    def paintEvent(self, _):
+    def paintEvent(self, ev):
         p = QPainter(self)
         p.setRenderHint(QPainter.TextAntialiasing)
+        # v0.7.106：只在脏矩形里做实际绘制。播放头推进时只重画那一条竖带，
+        # 不必每帧把全部片段/缩略图/波形重画一遍（原来 720 段要 40–50 ms）。
+        dr = ev.rect()
+        self._last_dirty = dr
+        full = dr.width() >= self.width() - 2 or dr.height() >= self.height() - 2
         p.fillRect(self.rect(), _c("#0C1117"))
 
         lo, hi = self._view_lo() - 100, self._view_hi() + 100
@@ -551,6 +589,8 @@ class TimelineView(QWidget):
         # 轨道底纹 + 横线
         for i, tr in enumerate(rows):
             rr = self.row_rect(i)
+            if not full and not dr.intersects(rr):
+                continue
             p.fillRect(QRect(HEAD_W, rr.top(), self.width() - HEAD_W, rr.height()),
                        _c("#0E141D") if i % 2 == 0 else _c("#0B1016"))
             p.setPen(_c("#1B2532"))
@@ -563,7 +603,8 @@ class TimelineView(QWidget):
         f = f0
         while f <= hi:
             x = int(self.frame_to_x(f))
-            p.drawLine(x, RULER_H, x, self.rows_bottom())
+            if full or dr.left() - 2 <= x <= dr.right() + 2:
+                p.drawLine(x, RULER_H, x, self.rows_bottom())
             f += step_s * self.fps
 
         # 片段
@@ -581,6 +622,8 @@ class TimelineView(QWidget):
             ov = self._overview(self.px_per_sec)
             p.setPen(Qt.NoPen)
             for i, tr in enumerate(rows):
+                if not full and not dr.intersects(self.row_rect(i)):
+                    continue
                 top = self.row_rect(i).top() + 4
                 brush = self._fill_of(tr.kind)
                 for s, e in ov.get(tr.tag, ()):
@@ -589,6 +632,8 @@ class TimelineView(QWidget):
                     x0 = int(self.frame_to_x(s))
                     x1 = int(self.frame_to_x(e))
                     rr = QRect(x0, top, max(2, x1 - x0), max(8, self.row_height(i) - 8))
+                    if not full and not dr.intersects(rr):
+                        continue
                     p.setBrush(brush)
                     p.drawRoundedRect(rr, 3, 3)          # 概览块也给圆角，不是硬色板
                     if rr.width() > 6:
@@ -602,6 +647,8 @@ class TimelineView(QWidget):
             simple: dict[str, list[QRect]] = {}
             idx, maxdur = self._index()
             for i, tr in enumerate(rows):
+                if not full and not dr.intersects(self.row_rect(i)):
+                    continue
                 starts = idx.get(tr.tag, [])
                 i0 = bisect_left(starts, lo - maxdur.get(tr.tag, 0))
                 for c in tr.clips[i0:]:
@@ -610,6 +657,8 @@ class TimelineView(QWidget):
                     if c.end < lo:
                         continue
                     r = self.clip_rect(c, i)
+                    if not full and not dr.intersects(r):
+                        continue
                     if r.width() <= 5 and c.id not in self.selection:
                         simple.setdefault(c.track, []).append(r)
                         continue
@@ -617,10 +666,10 @@ class TimelineView(QWidget):
             p.setPen(Qt.NoPen)
             for kind, rects in simple.items():
                 p.setBrush(self._fill_of(kind))
-                p.drawRects(rects)
+                p.drawRects([r for r in rects if full or dr.intersects(r)])
 
         # 转场标记（压在最上层）
-        self._paint_xfades(p)
+        self._paint_xfades(p, dr, full)
 
         # 跨轨拖动：在目标轨上画落位虚影（松手才真正搬过去）
         if self._over_row is not None and self._active is not None:
@@ -675,13 +724,15 @@ class TimelineView(QWidget):
                            Qt.AlignLeft | Qt.AlignVCenter, txt2)
 
         # 轨道头
-        p.fillRect(QRect(0, 0, HEAD_W, self.height()), _c("#0B1019"))
-        p.setPen(_c("#2A3B52"))
-        p.drawLine(HEAD_W - 1, 0, HEAD_W - 1, self.height())
-        self._paint_heads(p, rows)
+        if full or dr.left() < HEAD_W:
+            p.fillRect(QRect(0, 0, HEAD_W, self.height()), _c("#0B1019"))
+            p.setPen(_c("#2A3B52"))
+            p.drawLine(HEAD_W - 1, 0, HEAD_W - 1, self.height())
+            self._paint_heads(p, rows)
 
         # 标尺
-        self._paint_ruler(p)
+        if full or dr.top() < RULER_H:
+            self._paint_ruler(p)
 
         # 入点 / 出点（P2）
         self._paint_marks(p, rows)
@@ -970,10 +1021,14 @@ class TimelineView(QWidget):
         if self._dirty:
             self._idx = {}
             self._maxdur = {}
-            for tr in self.rows():
+            self._row_map = {}
+            for i, tr in enumerate(self.rows()):
                 self._idx[tr.tag] = [c.start for c in tr.clips]
                 self._maxdur[tr.tag] = max((c.dur for c in tr.clips), default=0)
+                for c in tr.clips:
+                    self._row_map[c.id] = i
             self._ov = {}
+            self._elide.clear()
             self._dirty = False
         return self._idx, self._maxdur
 
@@ -1006,11 +1061,30 @@ class TimelineView(QWidget):
         return out
 
     def _row_of_clip(self, c: Clip) -> int | None:
-        for i, tr in enumerate(self.rows()):
-            for x in tr.clips:
-                if x.id == c.id:
-                    return i
-        return None
+        self._index()                     # v0.7.106：走 id→行映射，不再逐轨线性扫
+        return self._row_map.get(c.id)
+
+    def _font(self, size: int, bold: bool = False) -> QFont:
+        """v0.7.106：字体对象按 (字号,粗体) 缓存，别每段 new 一个。"""
+        key = (int(size), bool(bold))
+        f = self._fonts.get(key)
+        if f is None:
+            f = QFont("Microsoft YaHei UI", int(size))
+            if bold:
+                f.setBold(True)
+            self._fonts[key] = f
+        return f
+
+    def _elided(self, size: int, text: str, width: int) -> str:
+        """省略文本按 (字号,原文,宽度) 缓存；宽度或文字变了下一次再算。"""
+        key = (int(size), text, int(width))
+        v = self._elide.get(key)
+        if v is None:
+            v = QFontMetrics(self._font(size)).elidedText(text, Qt.ElideRight, int(width))
+            if len(self._elide) > 4096:
+                self._elide.clear()
+            self._elide[key] = v
+        return v
 
     def _fill_of(self, kind: str) -> QColor:
         c = self._fill_cache.get(kind)
@@ -1132,7 +1206,7 @@ class TimelineView(QWidget):
 
         if r.width() > 34:
             p.setPen(self._fg_of(c.track))
-            f = QFont("Microsoft YaHei UI", 8)
+            f = self._font(8)
             p.setFont(f)
             fm = QFontMetrics(f)
             text = c.name
@@ -1153,7 +1227,7 @@ class TimelineView(QWidget):
                 p.setPen(QColor("#FFFFFF"))
             p.drawText(QRect(r.x() + 6 + off, ty, avail, th),
                        Qt.AlignVCenter | Qt.AlignLeft,
-                       fm.elidedText(text, Qt.ElideRight, avail))
+                       self._elided(8, text, avail))
 
         # 复合 / 多机位角标（右下角小胶囊，不抢名字）
         badge = ""
@@ -1375,22 +1449,37 @@ class TimelineView(QWidget):
                 p.drawLine(x, int(mid - arm), x, int(mid + arm))
             x += 1
 
-    def _paint_xfades(self, p):
-        """转场：在接缝处画浅青胶囊 + X（剪映同款观感），居中于后一段的入点"""
-        for tr in self.rows():
-            for c in tr.clips:
+    def _paint_xfades(self, p, dr: QRect | None = None, full: bool = True):
+        """转场：在接缝处画浅青胶囊 + X（剪映同款观感），居中于后一段的入点
+
+        v0.7.106：只扫可见区间的片段（原来每帧把 720 段的 xfade 全查一遍），
+        并跳过脏矩形外的标记。
+        """
+        lo, hi = self._view_lo() - 100, self._view_hi() + 100
+        idx, maxdur = self._index()
+        for i, tr in enumerate(self.rows()):
+            if dr is not None and not full and not dr.intersects(self.row_rect(i)):
+                continue
+            starts = idx.get(tr.tag, [])
+            i0 = bisect_left(starts, lo - maxdur.get(tr.tag, 0))
+            for c in tr.clips[i0:]:
+                if c.start > hi:
+                    break
                 if not (c.xfade and c.xfade_dur > 0):
                     continue
-                ri = self._row_of_clip(c)
-                if ri is None:
-                    continue
                 x = int(self.frame_to_x(c.end - c.xfade_dur))
-                rr = self.row_rect(ri)
+                rr = self.row_rect(i)
                 box = QRect(x - 11, rr.top() + 5, 22, max(10, rr.height() - 10))
-                # 三种转场靠底色区分：青=溶解、深灰=黑场、白=白闪
+                if dr is not None and not full and not dr.intersects(box):
+                    continue
+                # 转场靠底色区分：青=溶解、深灰=黑场、白=白闪、紫=形状揭幕、蓝绿=擦除
                 edge, fill = {
                     "dip_black": ("#CDD6E4", _c4(20, 22, 26, 210)),
                     "flash_white": ("#FFFFFF", _c4(255, 255, 255, 200)),
+                    "circle_open": ("#B79BFF", _c4(150, 120, 255, 90)),
+                    "center_open": ("#B79BFF", _c4(150, 120, 255, 90)),
+                    "diag_tl": ("#7FE9D2", _c4(60, 220, 190, 80)),
+                    "diag_tr": ("#7FE9D2", _c4(60, 220, 190, 80)),
                 }.get(c.xfade, ("#6FDAFF", _c4(111, 218, 255, 72)))
                 p.setPen(QPen(QColor(edge), 1))
                 p.setBrush(fill)
@@ -3220,9 +3309,23 @@ class TimelineView(QWidget):
         if clamp:
             f = min(f, max(self.project.duration, 0))
         if f != self.playhead:
+            old = self.playhead
             self.playhead = f
             self.playheadChanged.emit(f, self.project.duration)
-        self.update()
+            # v0.7.106：只重画新旧两条竖带，播放时不再整块重绘（40 ms → 几 ms）
+            self._update_playhead_band(old, f)
+        else:
+            self.update()
+
+    def _update_playhead_band(self, old_f: int, new_f: int):
+        """重画播放头所在的窄带（含顶部三角），其余区域不动。"""
+        h = self.height()
+        w = self.width()
+        for f in (old_f, new_f):
+            x = int(self.frame_to_x(f))
+            if x < -10 or x > w + 10:
+                continue
+            self.update(QRect(max(0, x - 8), 0, 17, h))
 
     def step(self, frames: int):
         self._set_playhead(self.playhead + frames, clamp=False)
