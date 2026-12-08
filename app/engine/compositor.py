@@ -40,6 +40,7 @@ from ..model.project import (BLEND_MODES, SPEED_BLOCKS, SPEED_MIN, PITCH_MIN,
                              XFADE_DISSOLVE, XFADE_FLASH, XFADE_PUSH, XFADE_WIPE,
                              XFADE_SHAPE, XFADE_ZOOM, XFADE_GLITCHY,
                              bg_fill_of, canvas_of, chroma_of)
+from ..roots import ROOT  # noqa: E402  —— 打包后根目录由 exe 位置决定
 
 CANVAS_W, CANVAS_H, FPS = 1920, 1080, 25
 # v0.7.42 单帧图（贴纸 / 图形 / PNG 静图）：输入走 -loop 1，且不做代理转码
@@ -59,7 +60,7 @@ def _set_project_fps(project) -> int:
 
 # 缓存键必须含引擎版本：滤镜链改了但模型字段没变时，若签名不含版本，
 # 会直接命中旧代理片 —— 实测加黑场转场后预览仍是旧的双段叠化画面。
-ENGINE_TAG = "v0.7.110"  # v0.7.110 时间轴分割改成一条撤销（画面不变，仍按惯例升版）；v0.7.109 特效加泛光（真 bloom，split→screen）；v0.7.108 转场加故障抖动 / 缩放·轻推 / 缩放·冲击，特效加扫描线 / 光晕；v0.7.107 转场加圆形扩散 / 中心展开 / 斜擦×2，特效加颗粒 / 色差 / 马赛克 / 旧胶片；v0.7.106 播放器轮询播放 33ms/暂停 150ms（画面不变，仍按惯例升版）；v0.7.105 调色后接 gradfun 去 8bit 台阶；v0.7.104 美颜追脸扩到变速/裁剪/翻转
+ENGINE_TAG = "v0.7.111"  # v0.7.111 关窗不再被“未保存修改”模态框挂死（脚本/跑批走 PIGCUT_NO_CONFIRM，画面不变，仍按惯例升版）；v0.7.110 时间轴分割改成一条撤销（画面不变，仍按惯例升版）；v0.7.109 特效加泛光（真 bloom，split→screen）；v0.7.108 转场加故障抖动 / 缩放·轻推 / 缩放·冲击，特效加扫描线 / 光晕；v0.7.107 转场加圆形扩散 / 中心展开 / 斜擦×2，特效加颗粒 / 色差 / 马赛克 / 旧胶片；v0.7.106 播放器轮询播放 33ms/暂停 150ms（画面不变，仍按惯例升版）；v0.7.105 调色后接 gradfun 去 8bit 台阶；v0.7.104 美颜追脸扩到变速/裁剪/翻转
 
 
 def _sigjson(obj) -> str:
@@ -389,7 +390,7 @@ def _lut_steps(c) -> list[str]:
         return []
     p = Path(src)
     if not p.is_absolute():
-        p = Path(__file__).resolve().parents[2] / src
+        p = ROOT / src
     if not p.exists():
         return []
     # ffmpeg 9 的 lut3d 没有 mix 选项；路径里 Windows 盘符冒号必须转义

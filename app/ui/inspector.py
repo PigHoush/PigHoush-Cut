@@ -31,6 +31,7 @@ LAB_W = 44
 from .palette import P
 from .speed_curve import SpeedCurve, preset_icon
 from .scopes import MODES as SC_MODES, ScopeView
+from ..roots import ROOT  # noqa: E402  —— 打包后根目录由 exe 位置决定
 KIND_TAG = {"caption": "T1", "overlay": "V2", "video": "V1", "voice": "A1",
             "bgm": "A2", "adjust": "全局"}
 # v0.7.67 视频防抖档位（与 engine/stab.PRESETS 对齐，裁切量写在标签上）
@@ -486,8 +487,8 @@ class XfadeRow(QWidget):
 
 TEXT_FONTS = [("", "跟随全局"), ("Microsoft YaHei", "微软雅黑"), ("SimHei", "黑体"),
               ("SimSun", "宋体"), ("KaiTi", "楷体"), ("FangSong", "仿宋")]
-FONT_DIR = Path(__file__).resolve().parents[2] / "assets" / "fonts"
-LUT_DIR = Path(__file__).resolve().parents[2] / "assets" / "luts"
+FONT_DIR = ROOT / "assets" / "fonts"
+LUT_DIR = ROOT / "assets" / "luts"
 
 
 class ColorBtn(QPushButton):
@@ -2221,7 +2222,7 @@ class Inspector(QWidget):
         before = self._sticker_spec()
         before_src = str(getattr(c, "src", "") or "")
         try:
-            new_src = str(stk.render(after, Path(__file__).resolve().parents[2]))
+            new_src = str(stk.render(after, ROOT))
         except Exception:            # noqa: BLE001  渲染失败就别改，保持旧图
             return
         if self._sticker_push:
@@ -2305,7 +2306,7 @@ class Inspector(QWidget):
         before = self._wordart_spec()
         before_src = str(getattr(c, "src", "") or "")
         try:
-            new_src = str(stk.render(after, Path(__file__).resolve().parents[2]))
+            new_src = str(stk.render(after, ROOT))
         except Exception:            # noqa: BLE001  渲染失败就别改，保持旧图
             return
         if getattr(self, "_wordart_push", None):
@@ -2625,7 +2626,7 @@ class Inspector(QWidget):
         clips = [c for c in self._sel_clips if self._kind_of(c) == self._ba_mode]
         if not clips:
             return
-        root = Path(__file__).resolve().parents[2]
+        root = ROOT
         pairs = []
         for c in clips:
             before = dict(getattr(c, "sticker", None) or {})

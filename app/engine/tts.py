@@ -15,8 +15,8 @@ import os
 import shutil
 import subprocess
 from pathlib import Path
+from ..roots import ROOT  # noqa: E402  —— 打包后根目录由 exe 位置决定
 
-ROOT = Path(__file__).resolve().parents[2]
 CACHE = ROOT / "runtime" / "cache" / "tts"
 VOICE_CACHE = ROOT / "runtime" / "cache" / "tts_voices.json"
 

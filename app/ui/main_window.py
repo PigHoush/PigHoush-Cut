@@ -68,8 +68,8 @@ from ..engine.track import TrackWorker
 from ..engine.exporter import PROFILES, Exporter
 from ..engine.filmstrip import Filmstrip
 from ..io import autosave, otio, probe
+from ..roots import ROOT  # noqa: E402  —— 打包后根目录由 exe 位置决定
 
-ROOT = Path(__file__).resolve().parents[2]
 
 # v0.7.75 形状关键帧：写点时用这个哨兵表示「这一项不改」，避免 None 被误解成「清空切线」
 _MASK_KEEP = object()
@@ -3805,8 +3805,16 @@ class MainWindow(QMainWindow):
         self._mark_dirty(True)
 
     def _confirm_discard(self) -> bool:
-        """有未保存改动时问一句；返回 True 表示可以继续"""
+        """有未保存改动时问一句；返回 True 表示可以继续
+
+        v0.7.111：脚本/跑批环境（PIGCUT_NO_CONFIRM=1）里没人点按钮，
+        box.exec() 会永远挂住整个关窗流程（以前被误判成 mpv 析构卡死）。
+        非交互场景一律按“不保存，直接继续”。
+        """
         if not self._dirty:
+            return True
+        if os.environ.get("PIGCUT_NO_CONFIRM", "") == "1":
+            print("[close] PIGCUT_NO_CONFIRM=1：跳过保存确认，按“不保存”处理", flush=True)
             return True
         box = QMessageBox(self)
         box.setWindowTitle("还有未保存的修改")
@@ -5361,7 +5369,7 @@ class MainWindow(QMainWindow):
     def _open_caption_style(self):
         """字幕样式：字体 / 字号 / 字色 / 描边 / 底距，存工程、导出时生效"""
         from .caption_style_dialog import CaptionStyleDialog
-        dlg = CaptionStyleDialog(Path(__file__).resolve().parents[2],
+        dlg = CaptionStyleDialog(ROOT,
                                  dict(getattr(self.project, "caption", {}) or {}), self)
         if dlg.exec() != CaptionStyleDialog.Accepted:
             return
@@ -6927,11 +6935,26 @@ def setup_app(app: QApplication):
     _apply_palette(app)
     app.setStyle("Fusion")     # Fusion 尊重 palette，避免 Windows 原生样式的浅色底
     from PySide6.QtCore import QDir
-    QDir.addSearchPath("pigcut", str(Path(__file__).resolve().parents[2] / "assets"))
+    QDir.addSearchPath("pigcut", str(ROOT / "assets"))
 
 
 def run():
     app = QApplication(sys.argv)
+    # v0.7.111：免安装包分发出去以后，FFmpeg / libmpv 缺了就是“打开全黑、导不出片”。
+    # 缺这两样时先弹一次人话提示（PIGCUT_NO_SELFCHECK=1 可跳过，脚本里默认跳过）
+    if os.environ.get("PIGCUT_NO_SELFCHECK", "") != "1":
+        try:
+            from ..selfcheck import critical_missing
+            missing = critical_missing()
+        except Exception:          # noqa: BLE001 —— 自检本身坏了不能挡住启动
+            missing = []
+        if missing:
+            msg = "\n".join(f"· {m.label}：{m.hint}" for m in missing)
+            QMessageBox.warning(
+                None, "缺少运行依赖",
+                "这台机器上少了下面几样，程序能开但预览/导出会失效：\n\n" + msg
+                + "\n\n放好后重启即可，不需要重装。",
+            )
     # 主题：环境变量优先（截图/冒烟），否则用上次在界面里选的
     key = (os.environ.get("PIGCUT_THEME") or "").strip().lower()
     if key not in pal.THEMES:

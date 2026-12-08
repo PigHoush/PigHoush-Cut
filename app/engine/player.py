@@ -11,8 +11,8 @@ import os
 import sys
 from pathlib import Path
 from PySide6.QtCore import QObject, QTimer, Signal
+from ..roots import ROOT  # noqa: E402  —— 打包后根目录由 exe 位置决定
 
-ROOT = Path(__file__).resolve().parents[2]
 MPV_DIR = ROOT / "runtime" / "mpv"
 DLL = MPV_DIR / "libmpv-2.dll"
 

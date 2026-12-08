@@ -25,9 +25,10 @@ from PySide6.QtWidgets import (QDialog, QGridLayout, QHBoxLayout, QLabel, QMenu,
                                QPushButton, QVBoxLayout, QWidget)
 
 from .palette import P as PAL
+from ..roots import ROOT  # noqa: E402  —— 打包后根目录由 exe 位置决定
 
 CELL_W = 320          # 单格抓帧宽度（px），高度按源比例
-GRID_CACHE = Path(__file__).resolve().parents[2] / "runtime" / "cache" / "_mcgrid"
+GRID_CACHE = ROOT / "runtime" / "cache" / "_mcgrid"
 MAX_PAR = 3           # 同时跑几个 ffmpeg（再多会把机械盘 seek 打满，反而更慢）
 
 

@@ -17,8 +17,8 @@ from datetime import datetime
 from pathlib import Path
 
 from .project import BLEND_CHOICES, FX_NAMES, Clip
+from ..roots import ROOT  # noqa: E402  —— 打包后根目录由 exe 位置决定
 
-ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_PATH = ROOT / "runtime" / "presets" / "style_presets.json"
 
 # 数值字段与钳制范围（防止手改 JSON 把滑杆推到崩溃值）

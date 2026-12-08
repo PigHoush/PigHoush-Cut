@@ -20,11 +20,11 @@ from ..model.media import THUMB_DIR, MediaItem
 from ..model.project import (FPS, TRACK_H_DEFAULT, TRACK_H_MAX, TRACK_H_MIN,
                              BG_BLUR_DEFAULT, Clip, Project, Sequence, Track,
                              bg_fill_of, canvas_of)
+from ..roots import ROOT  # noqa: E402  —— 打包后根目录由 exe 位置决定
 
 VERSION = 1
 CANVAS = (1920, 1080)
 SUFFIX = ".otio"
-ROOT = Path(__file__).resolve().parents[2]
 _BAD_CHARS = '\\/:*?"<>|'
 
 _TIMELINE = "Timeline.1"

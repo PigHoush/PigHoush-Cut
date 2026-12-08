@@ -2,6 +2,47 @@
 
 按版本倒序。每条都带实测数字，不做「已优化」这类空话。
 
+### v0.7.111（续）· 免环境包 + 首次启动自检 + 第三方许可（2026-12-08）
+
+**能装了。** 以前只有“装 Python、装依赖、放 dll、配 PATH”这套源码跑法，现在出一条一行的命令出免安装包：
+
+```
+pwsh -NoProfile -File tools\build_frozen.ps1
+→ runtime\build_frozen\PigHoushCut-<版本>-win64.zip
+```
+
+- PyInstaller `--onedir`（不是 onefile：onefile 每次启动要解包 1 GB，冷启 20 s+）。
+- 资源不走 `--add-data`：打包后 `app/roots.py` 把“根”定在 **exe 同级目录**，而 `--add-data` 会落到 `_internal` 里，路径对不上。`assets/`、`runtime/mpv`、`runtime/ffmpeg` 一律构建完手工拷到 exe 旁边，所以模型包也就能直接解压进 `runtime\models\`。
+- 路径改造：全工程 29 处 `Path(__file__).resolve().parents[2]` 统一换成 `app/roots.py` 的 `ROOT`（优先 `PIGCUT_ROOT` 环境变量 → 冻结态取 exe 目录 → 源码态取仓库根）。这是在为“用户把程序放在 D 盘任意目录、甚至 Program Files”做铺垫。
+- 首次启动自检：`PigHoushCut.exe --selftest` 查 FFmpeg / ffprobe / libmpv / 模型 / 各 Python 依赖，缺什么直接写“放哪、怎么放”，退出码 0 = 齐；GUI 启动时缺 FFmpeg 或 libmpv 会弹一次中文提示（`PIGCUT_NO_SELFCHECK=1` 可跳过）。
+- 打包验收还加了 `PigHoushCut.exe --gui-smoke <截图.png>`：真起主窗、抓图、走一遍关窗，退出码 0 才算包能用（windowed 包没 stdout，日志写在截图同名的 `.log`）。
+
+实测（本机，zip 411.8 MB / 解压 7 s）：
+
+- 解压到新目录后自检：FFmpeg 认的是**包内** `runtime\ffmpeg\bin\ffmpeg.exe`（PATH 里本机那份已抹掉，避免“测到的其实是开发机”），libmpv 可加载，8 项里只缺 3 个模型（预期，模型不进主包）；
+- `--gui-smoke` 退出码 0，抓图 73,803 B，与源码态同尺寸同大小；`close()` 正常返回。
+
+坑：PyInstaller 的 PySide6 hook 会漏收 `imageformats` 插件（本机 Qt 6.12 里 PNG 已内建、`qpng.dll` 不存在，但整目录仍应补齐）；`--windowed` 包的 `sys.stdout` 是 `None`，任何 `print` 都拿不到，验收信息必须落文件。
+
+**许可**：新增 [THIRD-PARTY.md](THIRD-PARTY.md)——随包分发的 FFmpeg（GPLv3）、libmpv（GPLv2+）、Qt/PySide6（LGPLv3）等逐项列明，附源码获取地址与 LGPL 的“可替换库”说明；README 加指向。
+
+### v0.7.111 · 关窗“假死”的真凶：保存确认模态框（2026-12-08）
+
+现象：`tools\_smoke_v0778.py` / `tools\_smoke_v0785.py` 单跑时断言全过（60/0、24/0），但最后一行 `win.close()` 之后再也不返回，跑批里表现为 **180s TIMEOUT**。之前一直记成“mpv 析构 hang”。
+
+查法：把 `faulthandler.dump_traceback_later` 挂在 45s/75s，并在一份 `_smoke_v0785` 副本里起 watch 线程，卡住时打全线程栈。栈只有一句：
+
+```
+File "app\ui\main_window.py", line 3824 in _confirm_discard
+File "app\ui\main_window.py", line 6490 in closeEvent
+```
+
+即 `closeEvent` 第一步 `_confirm_discard()` 里 `box.exec()` 在等一个没人点的按钮。冒烟脚本做过大量编辑，工程是 dirty 的，所以每次都会弹「还有未保存的修改」；脚本没有 GUI 交互循环，模态 `exec()` 永远等不到结果。**和 libmpv 无关**——真起 mpv 播片再 `close()` 只用了 0.10s。
+
+修法：`_confirm_discard()` 开头加一条 `PIGCUT_NO_CONFIRM=1` 的旁路，非交互场景打印一行说明后按「不保存」继续；正常 GUI 里该环境变量不设，弹框行为完全不变。`tools\run_all_checks_timeout.ps1` 与 `_smoke_v0778` / `_smoke_v0785` 里都置位。
+
+验证：`_smoke_v0785` 24/0 exit=0、`_smoke_v0778` 60/0 exit=0、`_smoke_preview` 15/0 exit=0（均单跑秒退，不再等到 180s）。渲染链未变，`ENGINE_TAG` 按惯例升 `v0.7.111`。
+
 ### v0.7.110 · 基础剪辑实测：分割的撤销粒度（2026-12-08）
 
 用一份从真主窗（`MainWindow`）进去、靠 `QTest` 真鼠标键盘事件跑的探针，把基础剪辑链路重测了一遍：播放头 / 选择 / 分割 / 删除 / 波纹删除 / 复制粘贴 / 拖动移位与吸附 / 边缘裁切 / Q·W / 多级撤销 / 引擎帧数一致性，**32/32 PASS**。
