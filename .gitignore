@@ -34,7 +34,8 @@ assets/snap.wav
 docs/**
 !docs/环境重建.md
 !docs/v0805.png
-!docs/v0805.png
+!docs/screenshots/
+!docs/screenshots/*.png
 
 # ---------- 开发用的一次性探针 / 脚本，只放行少数可复现的 ----------
 tools/_*.py

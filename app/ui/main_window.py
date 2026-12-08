@@ -6945,11 +6945,36 @@ def run():
     shot = None
     if "--shot" in sys.argv:
         shot = sys.argv[sys.argv.index("--shot") + 1]
+    # 截图用：先打开一个工程再抓图（不影响正常启动）
+    shot_proj = None
+    if "--shot-project" in sys.argv:
+        shot_proj = sys.argv[sys.argv.index("--shot-project") + 1]
+    # 截图用：把一张静帧贴到预览区（mpv 子窗抓不到像素，截图只能贴帧）
+    shot_frame = None
+    if "--shot-frame" in sys.argv:
+        shot_frame = sys.argv[sys.argv.index("--shot-frame") + 1]
+    # 截图用：选中一段（让右栏检查器有内容）
+    shot_sel = None
+    if "--shot-select" in sys.argv:
+        shot_sel = int(sys.argv[sys.argv.index("--shot-select") + 1])
     if shot:
         # 只在渲染截图时：让窗口完成布局但不真正显示，避免打扰桌面
         win.setAttribute(Qt.WA_DontShowOnScreen, True)
     win.show()
     app.processEvents()
+    if shot and shot_proj:
+        win.open_project(shot_proj)
+        app.processEvents()
+    if shot and shot_sel is not None:
+        try:
+            win.view.selection = [shot_sel]
+            win._on_selection(1)
+        except Exception:
+            pass
+        app.processEvents()
+    if shot and shot_frame:
+        win.stage.show_still(shot_frame)
+        app.processEvents()
     if shot:
         from PySide6.QtCore import QTimer
 
@@ -6957,7 +6982,7 @@ def run():
             win.grab().save(shot)
             app.quit()
 
-        QTimer.singleShot(500, grab)
+        QTimer.singleShot(900, grab)
     return app.exec()
 
 
