@@ -3584,9 +3584,13 @@ class TimelineView(QWidget):
             picked = [(tr, c) for tr, c in hits if c.id in sel]
             if picked:
                 hits = picked        # 有选中的跨过分割线：只切选中的
-        for tr, c in hits:
-            self.undo_stack.push(SplitClip(track=tr, original=c, at_frame=f,
-                                           project=self.project))
+        # 一次分割只压一条撤销：跨多条轨（视频 + 原声，或整摞片段）时用 Group 打包。
+        # 以前是逐段 push，按一次 Ctrl+B 要按两三次 Ctrl+Z 才回到分割前。
+        cmds = [SplitClip(track=tr, original=c, at_frame=f, project=self.project)
+                for tr, c in hits]
+        if cmds:
+            self.undo_stack.push(cmds[0] if len(cmds) == 1
+                                 else Group(label=f"分割 {len(cmds)} 段", cmds=cmds))
         n = len(hits)
         if n:
             self._dirty = True
