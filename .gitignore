@@ -1,0 +1,55 @@
+# ---------- 运行时与生成物（本机重装 / 重建，不进仓库）----------
+runtime/
+exports/
+backups/
+projects/
+__pycache__/
+*.py[cod]
+*.pyd
+.pytest_cache/
+
+# ---------- 私有素材：自家片子、缩略图、模型、字体 ----------
+assets/samples/
+assets/thumbs/
+assets/snap.wav
+*.mp4
+*.mov
+*.mkv
+*.webm
+*.wmv
+*.wav
+*.m4a
+*.mp3
+*.aac
+*.flac
+*.onnx
+*.safetensors
+*.pth
+*.ckpt
+*.ttf
+*.otf
+*.ttc
+
+# ---------- 内部文档（含项目名 / 私有素材路径，不公开）----------
+docs/**
+!docs/环境重建.md
+!docs/v0805.png
+!docs/v0805.png
+
+# ---------- 开发用的一次性探针 / 脚本，只放行少数可复现的 ----------
+tools/_*.py
+tools/_*.ps1
+tools/_*.txt
+!tools/_make_fixtures.py
+!tools/_audit_banding_1208.py
+!tools/_audit_grade_deband_1208.py
+!tools/_shot_v0805.py
+!tools/_ai_fixture.ps1
+!tools/_dl_whisper.py
+
+# ---------- 个人环境 ----------
+.idea/
+.vscode/
+*.log
+Thumbs.db
+desktop.ini
