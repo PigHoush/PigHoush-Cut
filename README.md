@@ -197,7 +197,9 @@ qss 是生成物：`assets/theme_dark.qss` / `theme_light.qss` 由 `tools/make_t
 
 完整的版本记录见 [CHANGELOG.md](CHANGELOG.md)。
 
-**最新：v0.7.111** · 关窗不再“假死” + 出免安装包。新增 `tools\build_frozen.ps1`：一条命令出 `PigHoushCut-<版本>-win64.zip`（PyInstaller onedir，自带 FFmpeg/libmpv，模型单独放），包内 `PigHoushCut.exe --selftest` 查依赖、`--gui-smoke` 起界面自验；路径改由 `app/roots.py` 统一（打包后根 = exe 同级）。第三方组件许可见 [THIRD-PARTY.md](THIRD-PARTY.md)。`closeEvent` 里那句“还有未保存的修改”模态框在脚本/跑批里没人点，`box.exec()` 会一直挂着，以前被当成 mpv 析构卡死（两份冒烟在批里 180s TIMEOUT）。新增 `PIGCUT_NO_CONFIRM=1`：非交互场景按“不保存”直接放行，GUI 行为不变。原 180s TIMEOUT 的 `_smoke_v0778` / `_smoke_v0785` 现在自然 exit=0。
+**最新：v0.8.0** · 正式版。**20 分钟 1080p 长片浸泡 10/10 PASS**：导入 0.4 s、载入 2.82 s、连切 100 刀 11.6 s（116 ms 一刀）、撤销+重做各 20 次 1.8 s、框选删 30 段 0.3 s 且一次撤销全回来；空转 30 s 内存回落（−1 MB），峰值 RSS **148 MB**、句柄 751→809 并回落；60 秒 1080p 导出 **24.2 s（2.48× 实时）**，`close()` 1.52 s 返回。脚本 `tools\soak_1080p.py`（自带素材生成命令，可反复跑）。同版收敛此前三项：关窗“假死”（`PIGCUT_NO_CONFIRM=1` 旁路未保存确认模态框）、路径统一到 `app/roots.py`、免安装包 `PigHoushCut-0.8.0-win64.zip` + 首次启动自检 + [THIRD-PARTY.md](THIRD-PARTY.md)。
+
+**前序：v0.7.111** · 关窗不再“假死” + 出免安装包。新增 `tools\build_frozen.ps1`：一条命令出 `PigHoushCut-<版本>-win64.zip`（PyInstaller onedir，自带 FFmpeg/libmpv，模型单独放），包内 `PigHoushCut.exe --selftest` 查依赖、`--gui-smoke` 起界面自验；路径改由 `app/roots.py` 统一（打包后根 = exe 同级）。第三方组件许可见 [THIRD-PARTY.md](THIRD-PARTY.md)。`closeEvent` 里那句“还有未保存的修改”模态框在脚本/跑批里没人点，`box.exec()` 会一直挂着，以前被当成 mpv 析构卡死（两份冒烟在批里 180s TIMEOUT）。新增 `PIGCUT_NO_CONFIRM=1`：非交互场景按“不保存”直接放行，GUI 行为不变。原 180s TIMEOUT 的 `_smoke_v0778` / `_smoke_v0785` 现在自然 exit=0。
 
 **前序：v0.7.110** · 基础剪辑实测修复：**一次分割只压一条撤销**。`split_at_playhead()` 原来逐段 `push`，带原声的素材按一次 `Ctrl+B` 要按两次 `Ctrl+Z` 才回得去；现在多段 `SplitClip` 打包成 `Group("分割 N 段")`。真主窗探针 32/32 PASS，冒烟 61/61。渲染链未变。
 
