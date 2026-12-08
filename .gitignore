@@ -36,6 +36,7 @@ docs/**
 !docs/v0805.png
 !docs/v0.7.107.png
 !docs/v0.7.108.png
+!docs/v0.7.109.png
 !docs/screenshots/
 !docs/screenshots/*.png
 
@@ -52,6 +53,8 @@ tools/_*.txt
 !tools/_audit_transfx2_1208.py
 !tools/_shot_v07108.py
 !tools/_smoke_keyscheme.py
+!tools/_audit_bloom_1208.py
+!tools/_shot_v07109.py
 !tools/run_all_checks_timeout.ps1
 !tools/_ai_fixture.ps1
 !tools/_dl_whisper.py
