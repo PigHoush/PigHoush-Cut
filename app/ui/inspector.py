@@ -4762,6 +4762,15 @@ class GradePanel(QWidget):
         frames = self._lut_frames(field)
         rel = self._rel()
         on = rel in frames
+        # v0.7.106：播放时每帧都会走到这里，状态没变就别再 setText/setToolTip
+        sig = (on, len(frames), self._clip is not None,
+               self._clip.track if self._clip else None, id(self._clip))
+        cache = getattr(self, "_lut_btn_sig", None)
+        if cache is None:
+            cache = self._lut_btn_sig = {}
+        if cache.get(field) == sig:
+            return
+        cache[field] = sig
         b.setText("◆" if on else "◇")
         b.setEnabled(self._clip is not None
                      and self._clip.track in ("video", "overlay", "adjust"))

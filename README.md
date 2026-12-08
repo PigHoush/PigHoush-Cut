@@ -178,3 +178,5 @@ qss 是生成物：`assets/theme_dark.qss` / `theme_light.qss` 由 `tools/make_t
 ## 变更记录
 
 完整的版本记录见 [CHANGELOG.md](CHANGELOG.md)。
+
+**最新：v0.7.107** · 转场 11 → 15 种（圆形扩散 / 中心展开 / 斜擦 ↖→↘ / 斜擦 ↗→↙），特效 11 → 15 种（颗粒 / 色差 / 马赛克 / 旧胶片）；审计 31/31 PASS，证据图 [docs/v0.7.107.png](docs/v0.7.107.png)。

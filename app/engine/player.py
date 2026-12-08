@@ -16,6 +16,10 @@ ROOT = Path(__file__).resolve().parents[2]
 MPV_DIR = ROOT / "runtime" / "mpv"
 DLL = MPV_DIR / "libmpv-2.dll"
 
+# v0.7.106：播放时 33ms 一次（≈30 次/秒，播放头肉眼连续），暂停时降到 150ms 省 CPU
+PLAY_POLL_MS = 33
+IDLE_POLL_MS = 150
+
 
 class PlayerError(RuntimeError):
     pass
@@ -49,7 +53,7 @@ class Player(QObject):
         self._pending_seek = 0.0
         self._seek_tries = 0
         self._timer = QTimer(self)
-        self._timer.setInterval(80)
+        self._timer.setInterval(IDLE_POLL_MS)
         self._timer.timeout.connect(self._poll)
         # 播放条上的全局倍速 / 音量偏移（与片段自身的 speed / gain 叠加）
         self._ui_rate = 1.0
@@ -134,6 +138,7 @@ class Player(QObject):
         self._pending_seek = float(start) if start else 0.0
         self._seek_tries = 0
         self._mpv.pause = True
+        self._sync_poll_rate()
         if self._guides:                     # 换片后把辅助线滤镜重新挂上
             try:
                 self._mpv.vf = self.GUIDE_VF.get(self._guides, "")
@@ -147,18 +152,29 @@ class Player(QObject):
         if self._mpv is None or not self._loaded:
             return
         self._mpv.pause = not bool(self._mpv.pause)
+        self._sync_poll_rate()
         self.stateChanged.emit(bool(self._mpv.pause))
 
     def pause(self):
         if self._mpv is not None:
             self._mpv.pause = True
+            self._sync_poll_rate()
             self.stateChanged.emit(True)
 
     def play(self):
         """从外部恢复播放（拖动进度条后接着放）"""
         if self._mpv is not None and self._loaded:
             self._mpv.pause = False
+            self._sync_poll_rate()
             self.stateChanged.emit(False)
+
+    def _sync_poll_rate(self):
+        """v0.7.106：播放中 33ms、暂停 150ms 轮询，播放头才能走得顺。"""
+        try:
+            playing = self._mpv is not None and self._loaded and not bool(self._mpv.pause)
+        except Exception:
+            playing = False
+        self._timer.setInterval(PLAY_POLL_MS if playing else IDLE_POLL_MS)
 
     def step(self, seconds: float):
         if self._mpv is None or not self._loaded:
@@ -319,6 +335,7 @@ class Player(QObject):
         try:
             if self._mpv.eof_reached and not self._mpv.pause:
                 self._mpv.pause = True
+                self._sync_poll_rate()
                 self.stateChanged.emit(True)
         except Exception:               # noqa: BLE001
             pass

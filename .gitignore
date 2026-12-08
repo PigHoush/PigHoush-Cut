@@ -34,6 +34,7 @@ assets/snap.wav
 docs/**
 !docs/环境重建.md
 !docs/v0805.png
+!docs/v0.7.107.png
 !docs/screenshots/
 !docs/screenshots/*.png
 
@@ -44,7 +45,10 @@ tools/_*.txt
 !tools/_make_fixtures.py
 !tools/_audit_banding_1208.py
 !tools/_audit_grade_deband_1208.py
+!tools/_audit_transfx_1208.py
 !tools/_shot_v0805.py
+!tools/_shot_v07107.py
+!tools/run_all_checks_timeout.ps1
 !tools/_ai_fixture.ps1
 !tools/_dl_whisper.py
 
