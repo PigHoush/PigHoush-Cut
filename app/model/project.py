@@ -28,6 +28,9 @@ XFADE_CIRCLE = "circle_open"
 XFADE_CENTER = "center_open"
 XFADE_DIAG_TL = "diag_tl"
 XFADE_DIAG_TR = "diag_tr"
+XFADE_GLITCH = "glitch"
+XFADE_ZOOM_SOFT = "zoom_soft"
+XFADE_ZOOM_PUNCH = "zoom_punch"
 
 XFADE_NAMES = {
     XFADE_DISSOLVE: "交叉溶解",
@@ -45,6 +48,9 @@ XFADE_NAMES = {
     XFADE_CENTER: "中心展开",
     XFADE_DIAG_TL: "斜擦 · ↖→↘",
     XFADE_DIAG_TR: "斜擦 · ↗→↙",
+    XFADE_GLITCH: "故障抖动",
+    XFADE_ZOOM_SOFT: "缩放 · 轻推",
+    XFADE_ZOOM_PUNCH: "缩放 · 冲击",
 }
 
 # 需要「两段同期滑动」的推移族：out 方向 = 旧段移动方向，in = 新段入画方向
@@ -68,6 +74,13 @@ XFADE_SHAPE = {
     XFADE_DIAG_TL: "diag_tl",
     XFADE_DIAG_TR: "diag_tr",
 }
+# 缩放族：新段在自己的开头 d 帧里从缩放值回到 1.0（engine 侧拼 zoompan）
+XFADE_ZOOM = {
+    XFADE_ZOOM_SOFT: (1.20, 1.0),
+    XFADE_ZOOM_PUNCH: (1.75, 1.0),
+}
+# 故障抖动：新段开头 d 帧做 RGB 错位 + 噪点，之后恢复
+XFADE_GLITCHY = {XFADE_GLITCH}
 
 # 剪映式混合模式 → ffmpeg blend 的 all_mode。
 # 「正常」不进这张表，仍走原来的 overlay（更快，也没必要混）。
@@ -203,6 +216,9 @@ FX_NAMES = {
     "chroma": "色差",
     "mosaic": "马赛克",
     "oldfilm": "旧胶片",
+    # ---- v0.7.108 特效扩充 ----
+    "scanline": "扫描线",
+    "softglow": "光晕",
 }
 
 # 轨道类型 → (底色, 文字色)，沿用设计稿的轨道配色

@@ -40,6 +40,7 @@ from ..model.project import (BLEND_MODES, SPEED_BLOCKS, SPEED_MIN, PITCH_MIN,
                              XFADE_DISSOLVE, XFADE_FLASH, XFADE_PUSH, XFADE_WIPE,
                              XFADE_SHAPE, XFADE_CIRCLE, XFADE_CENTER,
                              XFADE_DIAG_TL, XFADE_DIAG_TR,
+                             XFADE_ZOOM, XFADE_GLITCHY,
                              bg_fill_of, canvas_of, chroma_of)
 
 CANVAS_W, CANVAS_H, FPS = 1920, 1080, 25
@@ -60,7 +61,7 @@ def _set_project_fps(project) -> int:
 
 # 缓存键必须含引擎版本：滤镜链改了但模型字段没变时，若签名不含版本，
 # 会直接命中旧代理片 —— 实测加黑场转场后预览仍是旧的双段叠化画面。
-ENGINE_TAG = "v0.7.107"  # v0.7.107 转场加圆形扩散 / 中心展开 / 斜擦×2，特效加颗粒 / 色差 / 马赛克 / 旧胶片；v0.7.106 播放器轮询播放 33ms/暂停 150ms（画面不变，仍按惯例升版）；v0.7.105 调色后接 gradfun 去 8bit 台阶；v0.7.104 美颜追脸扩到变速/裁剪/翻转
+ENGINE_TAG = "v0.7.108"  # v0.7.108 转场加故障抖动 / 缩放·轻推 / 缩放·冲击，特效加扫描线 / 光晕；v0.7.107 转场加圆形扩散 / 中心展开 / 斜擦×2，特效加颗粒 / 色差 / 马赛克 / 旧胶片；v0.7.106 播放器轮询播放 33ms/暂停 150ms（画面不变，仍按惯例升版）；v0.7.105 调色后接 gradfun 去 8bit 台阶；v0.7.104 美颜追脸扩到变速/裁剪/翻转
 
 
 def _sigjson(obj) -> str:
@@ -151,6 +152,12 @@ FX_CHAINS = {
     "mosaic": "pixelize=w=24:h=24",
     # 旧胶片：复古曲线 + 轻颗粒，比 sepia 更「脏」一档
     "oldfilm": "curves=preset=vintage,noise=alls=8:allf=t",
+    # ---- v0.7.108：+2 种 ----
+    # 扫描线：每 4px 压一条 1px 半黑线（drawgrid 是画，不是逐像素 geq，1080p 也快）
+    "scanline": "drawgrid=width=iw:height=4:thickness=1:color=black@0.32",
+    # 光晕：扩散（gblur）+ 提亮降对比，得到「柔光晕开」；本机 ffmpeg 无 bloom 滤镜，
+    # 线性链也拆不出 split→screen，所以这是扩散近似，不是真 bloom
+    "softglow": "gblur=sigma=11,eq=brightness=0.10:contrast=0.90:saturation=1.22",
 }
 
 # 非溶解转场的「过渡色」：淡出到该色 / 从该色淡入
@@ -161,6 +168,10 @@ def _fade_in(kind: str, d: float) -> str:
     """本段开头：溶解走 alpha（让下层的后段透出来），黑场/白闪走颜色"""
     if kind == XFADE_DISSOLVE:
         return f"fade=t=in:st=0:d={d:.3f}:alpha=1"
+    if kind in XFADE_GLITCHY:
+        # v0.7.108 故障抖转动场：前 45% 的时间做 alpha 揭幕，让错位抖动
+        # 出现在「正在切进来」的画面里，而不是硬切之后再抖
+        return f"fade=t=in:st=0:d={d * 0.45:.3f}:alpha=1"
     col = XFADE_COLORS.get(kind)
     return f"fade=t=in:st=0:d={d:.3f}:color={col}" if col else ""
 
@@ -1935,6 +1946,24 @@ class Compositor(QObject):
                     steps.append("hflip")
                 if c.flip_v:
                     steps.append("vflip")
+                # ---- v0.7.108：缩放族 / 故障抖转动场，只作用在「新段」自己开头的 d 帧 ----
+                # 转场窗口开在该段头部（off==0）时才连得上；被切进淡入淡出的段就不算。
+                _xf_win = (prev_c is not None and prev_c.xfade_dur > 0
+                           and off == 0)
+                if _xf_win and prev_c.xfade in XFADE_ZOOM and not (v2_zoom or dyn_scale):
+                    d = min(prev_c.xfade_dur, c.dur) / _fps()
+                    n = max(1, int(round(d * _fps())))
+                    z0, z1 = XFADE_ZOOM[prev_c.xfade]
+                    steps.append(
+                        f"zoompan=z='if(lte(on,{n}),{z0:.3f}+{z1 - z0:+.3f}*on/{n},1)':"
+                        f"x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':"
+                        f"d=1:s={sw}x{sh}:fps={ofps}")
+                elif _xf_win and prev_c.xfade in XFADE_GLITCHY:
+                    d = min(prev_c.xfade_dur, c.dur) / _fps()
+                    win = f"lt(t,{d:.3f})"
+                    steps.append(f"rgbashift=rh=9:bh=-9:enable='{win}'")
+                    steps.append(f"noise=alls=24:allf=t:enable='{win}'")
+                    steps.append(f"eq=contrast=1.16:saturation=1.45:enable='{win}'")
                 if v2_zoom:
                     steps.append("__PIGV2ZOOM__")       # 占位，拼链时替换成三路分叉
                 elif dyn_scale:
