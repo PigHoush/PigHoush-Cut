@@ -2,6 +2,23 @@
 
 按版本倒序。每条都带实测数字，不做「已优化」这类空话。
 
+### v0.8.1 · 模型分包 + 首装说明（2026-12-08）
+
+**上版主包缺的最后一环补上了：AI 模型不再只说“自己去放”。**
+
+- 新增 `tools\build_models.ps1`：一条命令出两个可分发模型包，各带 `.sha256`、包内置「模型说明.txt」，并剔掉 faster-whisper 留下的 `.cache\huggingface` 元数据。
+
+| 包 | 体积 | 内容 |
+| --- | --- | --- |
+| `PigHoushCut-models-core-0.8.1.zip` | 485.6 MB | face（YuNet + 5 个 haar 级联）、vocals（Kim_Vocal_2）、whisper/small |
+| `PigHoushCut-models-medium-0.8.1.zip` | 1348.1 MB | whisper/medium（可选） |
+
+- 包根就是 `runtime\models\...`，用户解压到 `PigHoushCut.exe` 同级即到位，不用手搬目录。
+- 新增 [MODELS.md](MODELS.md)：装法、目录结构、`--selftest` 核对、`Get-FileHash` 校验、从源码重建。
+- README「免安装包」节从“模型单独放”改成两张包的表 + 一步装法。
+
+**实测**：core 解压 4 s → 目录 530.7 MB；打进上版干净解压包后 `--selftest` **8 项缺 0 项、exit=0**（`[OK  ] AI 模型包：美颜 / 追脸、人声分离、字幕（small 模型）`）。medium 包 10 条目录项、完整性用 `tar -tf` 过一遍。
+
 ### v0.8.0 · 正式版：1080p 长片浸泡过关（2026-12-08）
 
 **这一版只做一件事：拿 20 分钟真 1080p 长片把整条链路泡一遍，数字对得上才叫正式版。**

@@ -37,9 +37,17 @@ if ($LASTEXITCODE -ne 0) {
     if ($LASTEXITCODE -ne 0) { throw "PyInstaller 安装失败" }
 }
 
-# ---- 1. 清场
-if (Test-Path $build) { Remove-Item -LiteralPath $build -Recurse -Force }
+# ---- 1. 清场（只清本次会写的目标，别把同目录的模型分包 / 解压验收副本一起删）
+# v0.8.1 踩过：原来这里整目录 Remove-Item，重出主包时把 PigHoushCut-models-*.zip 和 _extract_test_* 全带走了。
 New-Item -ItemType Directory -Force -Path $build | Out-Null
+foreach ($sub in @("dist", "work")) {
+    $p = Join-Path $build $sub
+    if (Test-Path $p) { Remove-Item -LiteralPath $p -Recurse -Force }
+}
+foreach ($f in @("PigHoushCut.spec", "pigcut.ico", "selftest.txt")) {
+    $p = Join-Path $build $f
+    if (Test-Path $p) { Remove-Item -LiteralPath $p -Force }
+}
 
 # ---- 2. 图标：png → 多尺寸 ico（仓库里没有 .ico）
 $ico = Join-Path $build "pigcut.ico"
