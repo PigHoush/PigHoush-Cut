@@ -51,6 +51,7 @@ tools/_*.txt
 !tools/_shot_v07107.py
 !tools/_audit_transfx2_1208.py
 !tools/_shot_v07108.py
+!tools/_smoke_keyscheme.py
 !tools/run_all_checks_timeout.ps1
 !tools/_ai_fixture.ps1
 !tools/_dl_whisper.py
