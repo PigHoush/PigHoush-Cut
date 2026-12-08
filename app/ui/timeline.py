@@ -1480,6 +1480,10 @@ class TimelineView(QWidget):
                     "center_open": ("#B79BFF", _c4(150, 120, 255, 90)),
                     "diag_tl": ("#7FE9D2", _c4(60, 220, 190, 80)),
                     "diag_tr": ("#7FE9D2", _c4(60, 220, 190, 80)),
+                    # v0.7.108：故障抖转动场（橙红）/ 缩放推拉（蓝紫）
+                    "glitch": ("#FF8A6B", _c4(255, 120, 90, 96)),
+                    "zoom_soft": ("#8FB4FF", _c4(110, 150, 255, 88)),
+                    "zoom_punch": ("#8FB4FF", _c4(110, 150, 255, 88)),
                 }.get(c.xfade, ("#6FDAFF", _c4(111, 218, 255, 72)))
                 p.setPen(QPen(QColor(edge), 1))
                 p.setBrush(fill)
