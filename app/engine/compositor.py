@@ -38,9 +38,7 @@ from . import beautyface as _bf
 from ..model.project import (BLEND_MODES, SPEED_BLOCKS, SPEED_MIN, PITCH_MIN,
                              PITCH_MAX, denoise_params, XFADE_BLACK,
                              XFADE_DISSOLVE, XFADE_FLASH, XFADE_PUSH, XFADE_WIPE,
-                             XFADE_SHAPE, XFADE_CIRCLE, XFADE_CENTER,
-                             XFADE_DIAG_TL, XFADE_DIAG_TR,
-                             XFADE_ZOOM, XFADE_GLITCHY,
+                             XFADE_SHAPE, XFADE_ZOOM, XFADE_GLITCHY,
                              bg_fill_of, canvas_of, chroma_of)
 
 CANVAS_W, CANVAS_H, FPS = 1920, 1080, 25
@@ -1701,7 +1699,6 @@ class Compositor(QObject):
                 "-i", f"color=c={bg_col}:s={W}x{H}:r={ofps}:d={span / _fps():.3f}"]
 
         chains, inputs, aidx = [], [], 1
-        base = "[0:v]"
         base_tag = "b0"
         # 底图从 0 起 PTS，抬到窗口起点，和其他片段的绝对时间戳对齐
         if t0:
@@ -1709,7 +1706,6 @@ class Compositor(QObject):
         else:
             chains.append(f"[0:v]format=rgba[{base_tag}]")
         overlays = []           # (src_index_or_tag, x, y, mode, enable, layer)
-        audio_tags = []
 
         # 视频层：V1 在下、V2 在上
         for layer in ("video", "overlay"):
@@ -1779,7 +1775,6 @@ class Compositor(QObject):
                         st_f = c.start + gap_z * k
                         st_rel = (st_f - seg_a) / _fps()
                         t0z = max(0.0, st_rel)
-                        t1z = t0z + fd_z / _fps()
                         kk = (f"({z0:g}+{(1.0 - z0):g}*"
                               f"min(1,max(0,(t-{t0z:.4f})/{fd_z / _fps():.4f})))")
                         tailk = [f"colorchannelmixer=aa="
