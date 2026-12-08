@@ -1,0 +1,128 @@
+# PigHoush Cut
+
+本地原生视频剪辑器（Windows 桌面端）。
+技术栈：**PySide6 (Qt6) + libmpv + FFmpeg(NVENC) + 本地 Python AI**。
+
+---
+
+## 目录结构
+
+```
+PigHoush Cut/
+├─ app/
+│  ├─ main.py              入口（-m app.main）
+│  ├─ ui/
+│  │  └─ main_window.py    U1 主窗口：顶栏 / 三栏 / 时间轴 / 状态栏
+│  ├─ engine/              compositor 合成 + 分段缓存 / exporter 导出 / subtitles 字幕 / player+preview / ai_jobs AI 任务 / cache 缓存盘点与清理 / matte 智能抠像 / track 点跟踪
+│  ├─ ai/                  （待建）降噪 / TTS 客户端（字幕已由 engine/ai_jobs.py 承担）
+│  └─ io/                  otio.py 工程存取（OTIO JSON）· pack.py 素材包归档 · autosave.py 自动保存槽 / 崩溃恢复 · probe.py ffprobe 探测 / 缩略图 / 波形
+├─ projects/               工程文件（*.otio，JSON）
+├─ backups/                每次动手前的时间戳快照（<日期>_<主题>/）
+├─ assets/
+│  ├─ theme.qss            主题基线（生成 dark/light 的源，运行时不再直接加载）
+│  ├─ theme_dark.qss       深色（默认）· theme_light.qss 浅色（均由 tools/make_theme_variants.py 生成）
+│  └─ fonts/               字幕自备字体（*.ttf / *.otf），导出走 ASS fontsdir
+├─ docs/
+│  ├─ 开发日志.md          每完成一步追加一条（倒序，最新在最上面）
+│  ├─ U1_shot.png / U2_shot.png / U3_shot.png   各里程碑截图
+│  └─ 设计实现在《PigHoush Cut 设计说明 v0.1》（对话中已交付）
+├─ runtime/
+│  ├─ editor-python/       独立 venv（Python 3.13.11 + PySide6 6.12.0 + faster-whisper 1.2.1）
+│  ├─ models/whisper/      工程内 Whisper 模型（medium 1459.7 MB 默认 / small 463 MB 回退，四件套齐全，不依赖别处）
+│  ├─ autosave/            自动保存槽（每个工程一份 OTIO 副本，正常保存后自动清掉）
+│  └─ cache/               缩略图 / 波形 / 分段代理片 / 转写缓存（可删，自动重建；文件菜单可盘点与清理）
+├─ 启动 PigHoush Cut.bat
+└─ README.md
+```
+以上是完整工程布局；本仓库只含 `app/`、`assets/`、`tools/`、`docs/` 与根目录文档，
+`projects/`、`backups/`、`runtime/` 由使用者在本地自行建立（见下方「环境说明」）。
+
+## 启动
+
+双击 `启动 PigHoush Cut.bat`，或命令行：
+
+```powershell
+cd "<你的工程目录>"
+.\runtime\editor-python\Scripts\python.exe -m app.main
+```
+
+渲染界面截图（不弹窗，离屏布局）：
+
+```powershell
+.\runtime\editor-python\Scripts\python.exe -m app.main --shot shot.png
+```
+
+## 当前进度
+
+| 阶段 | 内容 | 状态 |
+|---|---|---|
+| U1 | 主窗口骨架：顶栏、三栏 288/自适应/322、时间轴 350、状态栏 26、QSS 主题、图标字体 | ✅ 完成 |
+| U2 | 时间轴自绘 + 拖拽/裁切/吸附/撤销（假数据 1500 段，最差 9.3 ms/109fps） | ✅ 完成 |
+| U3 | 素材库栅格 ✅ · 检查器只读 ✅ · 检查器可写 ✅ · 预览 mpv ✅ · 参数实时生效 ✅ · 画布拖动位置 ✅ · AI 卡片状态机 ✅ | 完成 |
+| U4 | 合成预览 ✅（V1+V2+T1字幕+音频混音·代理片缓存）· 播放头跟随 ✅ · 字幕轨渲染 ✅ · 转场（溶解/黑场/白闪）✅ · 特效（六种）✅ · 文字模板（三档）✅ · 导出（H.264/HEVC + 参数面板）✅ · 工程存取（OTIO 存/开/脏标记）✅ · 素材真导入（ffprobe / 抽帧缩略图 / 波形 / 拖放）✅ · 分段缓存（5 秒一块 / 只重渲改动块 / 无损拼接）✅ · 空启动 + 关窗确认 ✅ · 顶栏 6 图标接线 ✅ · 右栏调色/音频真页面 ✅ · 轨道锁定 ✅ · 播放条变速/音量/全屏 ✅ · 素材库随工程存 ✅ · 时间轴音频波形 ✅ · 入点/出点 + 按区间导出 ✅ · AI 真引擎（Whisper 字幕 / 去水词**真删整轴收缩** / 场景切分**真切片段** / 按脚本对齐 ✅ · medium 档默认 ✅）· 自动保存 + 崩溃恢复 ✅ · 最近打开 ✅ · 缓存盘点与一键清理 ✅ · ＋轨道（可撤销）✅ · 模型档位下拉 ✅ · 轨道头右键删除（可撤销）✅ · 手动标记点（M 打点 / 标尺拖 / 右键改名删除）✅ · 多选整组平移/跨轨（一步撤销）✅ · 轨道高度调节（36–140px / 每轨独立 / 右键预设 / 随工程存）✅ · J/K/L 播放（倒放逐帧 / 连按加速）✅ · Alt 拖动复制（同轨 / 跨轨 / 一步撤销）✅ · 复合片段（跨轨预渲 / 解组还原 / 一步撤销）✅ · 多机位（最短区间对齐 / 右栏切机位 / 随工程存）✅ · 智能抠像（u2net 透明 ProRes / 原声保留）✅ · 补帧（50/60fps 导出 minterpolate）✅ · 点跟踪（Ctrl+单击取点 / 模板匹配 / 写 x-y 关键帧）✅ | 完成 |
+| 余 | 场景切分紫线是否长期保留 · 自动保存/缓存/最近文件的默认值待拍板 · "整体插入"（跨轨同步顺延）是否要做待定 | 待定 |
+
+### 设计稿六步对照
+
+| 步骤 | 内容 | 落点 |
+|---|---|---|
+| 第 0 步 | 地基：独立 venv、依赖、带 NVENC 的 ffmpeg、**OTIO 工程格式** | ✅ v0.1 起点；工程存取到 **v0.3.3** 才补齐 |
+| 第 1 步 | 主窗口骨架 / 三栏 / 主题 | ✅ v0.1 – v0.1.2 |
+| 第 2 步 | 时间轴（拖拽 / 裁切 / 吸附 / 撤销 / 性能） | ✅ v0.1.2 |
+| 第 3 步 | 素材库 + 检查器（只读 → 可写 → 参数落 mpv） | ✅ v0.1.3 – v0.1.7（素材为 mock 18 条，真导入未做） |
+| 第 4 步 | libmpv 预览与传输条联动 | ✅ v0.1.6 / v0.1.8 |
+| 第 5 步 | 合成、字幕、转场、特效、模板、导出 | ✅ v0.2.0 – v0.3.2 |
+
+六步的功能面已全部落地，余项都属"把 mock / 假引擎换成真实现"，不属这六步本身。
+
+## U1 已知取舍
+
+- 窗口内所有面板尺寸按 1920×1080 设计，缩放窗口时只有中间预览区变化。
+- 图标统一用 `Segoe MDL2 Assets`（Windows 自带），避免 emoji 彩色字形；代码里 `icon_btn(0xE7A7)` 传码点即可。
+- 预览区是 `app/ui/preview.py` 的 `PreviewStage`：16:9 画布 + 内嵌 mpv 的 `wid` 子窗口，没片子时自己画边框与提示。
+- 时间轴当前是静态绘制（标尺 + 5 条空轨），交互在 U2 落地。
+
+## 主题
+
+两套色板在 `app/ui/palette.py`，默认 **深色（深蓝底板，对齐其他 PigHoush 工具）**，界面里可切：
+
+| 键 | 名称 | 底色 / 卡片 / 字 / 强调 | 说明 |
+|---|---|---|---|
+| `dark`（默认） | 深色 | `#16181d` / `#1f2229` / `#e8eaef` / `#4E9BE8` | 取各 WebUI 的 `base.css` 规范值 |
+| `light` | 浅色 | `#f2f7fc` / `#FFFFFF` / `#2f4356` / `#4E9BE8` | 取 Panorama 的 `theme-light.css` |
+
+切换：`文件 → 界面主题 → 深色 / 浅色`，记在 QSettings `ui/theme`，下次启动沿用。
+临时覆盖（不改设置）：
+
+```powershell
+$env:PIGCUT_THEME="light"; .\runtime\editor-python\Scripts\python.exe -m app.main
+```
+
+qss 是生成物：`assets/theme_dark.qss` / `theme_light.qss` 由 `tools/make_theme_variants.py` 从基线 `assets/theme.qss` 按色表一次性生成（不循环替换、不手改产物）。改色值改脚本里的 `DARK`/`LIGHT` 映射再重跑。
+
+## 字幕样式
+
+`文件 → 字幕样式…`：字体 / 字号 / 加粗 / 字色 / 描边色 / 描边宽 / 底部留白，改完写进工程（`Project.caption`，随 OTIO 存取），上方有 16:9 示例预览。
+
+- **自备字体**：把 `*.ttf / *.otf` 放进 `assets/fonts/`，或点「导入字体…」拷进去。导出时该目录经 ASS 的 `fontsdir=` 交给 libass，**不装系统也能渲染**（已用系统未安装的族名实测）。
+- 基准值按 1080p 定义（默认雅黑 66px / 白字 / 3px 黑边 / 底距 80），导出 720p、竖屏、方形时自动等比缩放，竖屏额外按宽收一档。
+
+## 品牌
+
+- 顶栏 logo 用基座里的 `icon-white.png`（白色描边版），已复制到 `assets/logo-white.png`；黑色版 `logo-black.png` 留给浅色主题/文档用。
+- 品牌名统一写 **PigHoush Cut**（词首大写，不做全大写）。
+
+## 环境说明
+
+仓库只含源码。运行时、FFmpeg、libmpv、模型都不随仓库分发，需要自己准备：
+
+- Python 3.13 + `requirements.txt`（PySide6 6.12.0 / numpy 2.5.5 / python-mpv 1.0.8 / faster-whisper 1.2.1 / rembg 2.0.88 等）；
+- FFmpeg **9.0 以上 full build**（用到 `gradfun` / `deband` / `zscale` / `remap`），放 PATH 或设 `PIGCUT_FFMPEG`；程序也会自动找工程内 `runtime\ffmpeg\bin\`；
+- `libmpv-2.dll` 放 `runtime\mpv\`（播放与预览用）；
+- Whisper / 人脸检测 / 人声分离模型放 `runtime\models\`，Whisper 用 `tools\_dl_whisper.py` 下载。
+
+完整步骤见 [docs/环境重建.md](docs/环境重建.md)。测试素材（合成样片）可用 `tools\_make_fixtures.py` 一条命令重建。
+
+## 变更记录
+
+完整的版本记录见 [CHANGELOG.md](CHANGELOG.md)。
