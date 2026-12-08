@@ -6957,6 +6957,10 @@ def run():
     shot_sel = None
     if "--shot-select" in sys.argv:
         shot_sel = int(sys.argv[sys.argv.index("--shot-select") + 1])
+    # 截图用：切右栏页（grade / audio / ai）或抓单独对话框（export）
+    shot_ui = ""
+    if "--shot-ui" in sys.argv:
+        shot_ui = sys.argv[sys.argv.index("--shot-ui") + 1]
     if shot:
         # 只在渲染截图时：让窗口完成布局但不真正显示，避免打扰桌面
         win.setAttribute(Qt.WA_DontShowOnScreen, True)
@@ -6975,10 +6979,31 @@ def run():
     if shot and shot_frame:
         win.stage.show_still(shot_frame)
         app.processEvents()
+    if shot and shot_ui in ("grade", "audio", "ai"):
+        idx = {"grade": 1, "audio": 2, "ai": 3}[shot_ui]
+        try:
+            btn = win.right_tabs.button(idx)
+            if btn is not None:
+                btn.setChecked(True)
+            win._switch_right(idx)
+        except Exception:
+            pass
+        app.processEvents()
     if shot:
         from PySide6.QtCore import QTimer
 
         def grab():
+            if shot_ui == "export":
+                from .export_dialog import ExportDialog
+                dlg = ExportDialog(win.project, win, out_dir="exports",
+                                   playhead=int(win.view.playhead))
+                dlg.setAttribute(Qt.WA_DontShowOnScreen, True)
+                dlg.show()
+                app.processEvents()
+                dlg.grab().save(shot)
+                # 对话框用完后正常退 Qt 会崩在退出清理（0xC0000409），截图模式直接硬退
+                import os
+                os._exit(0)
             win.grab().save(shot)
             app.quit()
 
