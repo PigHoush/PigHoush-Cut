@@ -59,7 +59,7 @@ def _set_project_fps(project) -> int:
 
 # 缓存键必须含引擎版本：滤镜链改了但模型字段没变时，若签名不含版本，
 # 会直接命中旧代理片 —— 实测加黑场转场后预览仍是旧的双段叠化画面。
-ENGINE_TAG = "v0.7.108"  # v0.7.108 转场加故障抖动 / 缩放·轻推 / 缩放·冲击，特效加扫描线 / 光晕；v0.7.107 转场加圆形扩散 / 中心展开 / 斜擦×2，特效加颗粒 / 色差 / 马赛克 / 旧胶片；v0.7.106 播放器轮询播放 33ms/暂停 150ms（画面不变，仍按惯例升版）；v0.7.105 调色后接 gradfun 去 8bit 台阶；v0.7.104 美颜追脸扩到变速/裁剪/翻转
+ENGINE_TAG = "v0.7.109"  # v0.7.109 特效加泛光（真 bloom，split→screen）；v0.7.108 转场加故障抖动 / 缩放·轻推 / 缩放·冲击，特效加扫描线 / 光晕；v0.7.107 转场加圆形扩散 / 中心展开 / 斜擦×2，特效加颗粒 / 色差 / 马赛克 / 旧胶片；v0.7.106 播放器轮询播放 33ms/暂停 150ms（画面不变，仍按惯例升版）；v0.7.105 调色后接 gradfun 去 8bit 台阶；v0.7.104 美颜追脸扩到变速/裁剪/翻转
 
 
 def _sigjson(obj) -> str:
@@ -154,8 +154,12 @@ FX_CHAINS = {
     # 扫描线：每 4px 压一条 1px 半黑线（drawgrid 是画，不是逐像素 geq，1080p 也快）
     "scanline": "drawgrid=width=iw:height=4:thickness=1:color=black@0.32",
     # 光晕：扩散（gblur）+ 提亮降对比，得到「柔光晕开」；本机 ffmpeg 无 bloom 滤镜，
-    # 线性链也拆不出 split→screen，所以这是扩散近似，不是真 bloom
+    # 线性链也拆不出 split→screen，所以这是扩散近似，不是真 bloom（要真 bloom 选「泛光」）
     "softglow": "gblur=sigma=11,eq=brightness=0.10:contrast=0.90:saturation=1.22",
+    # ---- v0.7.109：+1 种 ----
+    # 泛光（真 bloom）：占位符，拼链时展开成 split → 模糊提亮一路 → screen 叠回。
+    # 这是 FX_CHAINS 里唯一一个「多 pad」项，只有 V1 无蒙版分支能吃，其余分支会被丢弃。
+    "bloom": "__PIGBLOOM__",
 }
 
 # 非溶解转场的「过渡色」：淡出到该色 / 从该色淡入
@@ -2175,6 +2179,13 @@ class Compositor(QObject):
                     except Exception:
                         poly_png = None
                         poly_seq = None
+                # v0.7.109 泛光：占位符只有「V1 + 无蒙版 + 不做 V2 缩放」能展开成多 pad 链，
+                # 其余分支（蒙版 / 钢笔 / 文字蒙版 / V2 缩放）直接丢掉，免得半条 pad 链把
+                # filtergraph 打断成非法图。
+                _bloom_ok = (layer in ("video", "overlay") and not mask
+                             and not poly_png and not poly_seq and not v2_zoom)
+                if "__PIGBLOOM__" in steps and not _bloom_ok:
+                    steps = [s for s in steps if s != "__PIGBLOOM__"]
                 if poly_seq and len(poly_seq) > 1:
                     # 动画蒙版：每段一个静态输入，concat 成一条灰度流再 alphamerge
                     _mks = []
@@ -2238,6 +2249,44 @@ class Compositor(QObject):
                     chains.append(f"[{tag}pr]format=yuva420p,{zp},format=yuv420p[{tag}prz]")
                     chains.append(f"[{tag}prz][{tag}paz]alphamerge[{tag}pz]")
                     chains.append(f"[{tag}pz]" + ",".join(steps[k + 1:] + tail) + f"[{tag}]")
+                elif "__PIGBLOOM__" in steps:
+                    # v0.7.109 真 bloom：同一路 split 成「原图 / 模糊提亮」两支，
+                    # 用 screen 叠回（screen = 1-(1-a)(1-b)，亮部溢出成光晕）。
+                    # 必须先在 RGB（gbrp）里做 blend：直接对 yuv 平面 screen 会把
+                    # U/V 也翻倍，整幅偏成品红（实测过）。
+                    # 提亮只靠「模糊副本自己屏回」：试过 eq 提亮，暗背景会被整幅抬成雾
+                    # （对比 1.6 / 亮度 -0.1 那一档又把光晕压没了），所以不加 eq。
+                    # sigma 24 在 1080p 上光晕宽度约 40px，背景只从 18 抬到 32。
+                    # 只走这条「无蒙版 V1」分支，所以不用处理 alpha。
+                    k = steps.index("__PIGBLOOM__")
+                    head = src_in + ",".join(steps[:k])
+                    if layer == "overlay":
+                        # V2 叠层（贴纸 / 画中画）：blend 在 gbrp 里做会把 alpha 丢掉，
+                        # 所以先 split 留一份 alpha，screen 完再用 alphamerge 合回去。
+                        chains.append(head + f",format=yuva444p[{tag}bq]")
+                        chains.append(f"[{tag}bq]split=2[{tag}bp][{tag}bw]")
+                        chains.append(f"[{tag}bp]format=gbrp[{tag}br]")
+                        chains.append(f"[{tag}br]split=2[{tag}br1][{tag}br2]")
+                        chains.append(f"[{tag}br2]gblur=sigma=24[{tag}bz]")
+                        chains.append(f"[{tag}br1][{tag}bz]"
+                                      f"blend=all_mode=screen[{tag}bs]")
+                        # alpha 用原图的：这样轮廓不糊。代价是光晕被剪影裁掉，
+                        # 只在轮廓内部提亮（试过让 alpha 也外溢，边缘会先糊一圈，
+                        # 且实测外层 alpha 最终还是被合成阶段的原 alpha 覆盖，
+                        # 白费力还变丑，遂放弃）
+                        chains.append(f"[{tag}bw]alphaextract,format=gray[{tag}ba]")
+                        chains.append(f"[{tag}bs][{tag}ba]alphamerge,format=yuva420p,"
+                                      + ",".join(steps[k + 1:] + tail)
+                                      + f"[{tag}]")
+                    else:
+                        chains.append(head + f",format=gbrp[{tag}bq]")
+                        chains.append(f"[{tag}bq]split=2[{tag}bp][{tag}bb]")
+                        chains.append(f"[{tag}bb]gblur=sigma=24[{tag}bz]")
+                        chains.append(f"[{tag}bp][{tag}bz]"
+                                      f"blend=all_mode=screen[{tag}bs]")
+                        chains.append(f"[{tag}bs]format=yuv420p,"
+                                      + ",".join(steps[k + 1:] + tail)
+                                      + f"[{tag}]")
                 else:
                     chains.append(src_in + ",".join(steps + tail) + f"[{tag}]")
 
@@ -2399,6 +2448,10 @@ class Compositor(QObject):
             steps = _grade_steps(c, self.root, c.start) + _lut_steps(c)
             for code in c.fx_items():
                 if code in FX_CHAINS:
+                    # v0.7.109 泛光要 split→screen，两路上还要按时间门控，
+                    # 调整层这条线性链吃不消，这里直接跳过（片段上的泛光照常）
+                    if FX_CHAINS[code] == "__PIGBLOOM__":
+                        continue
                     steps.append(FX_CHAINS[code])
             if not steps:
                 continue
