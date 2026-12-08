@@ -57,6 +57,24 @@ cd "<你的工程目录>"
 `--shot-ui grade|audio|ai|export` 切到右栏对应页或直接抓导出对话框；
 主题由环境变量 `PIGCUT_THEME=dark|light` 切换。
 
+## 免安装包
+
+`tools\build_frozen.ps1` 打一个**不依赖任何 Python 环境**的 onedir 包（PyInstaller），出 `runtime\build_frozen\PigHoushCut-<版本>-win64.zip`：
+
+```powershell
+pwsh -NoProfile -File tools\build_frozen.ps1            # 带 FFmpeg，约 1 GB
+pwsh -NoProfile -File tools\build_frozen.ps1 -NoFFmpeg  # 不带 FFmpeg，首启会提示缺
+```
+
+解压后双击 `PigHoushCut.exe` 即可。包装完会自动做两道验收，都写进 `runtime\build_frozen`：
+
+- `PigHoushCut.exe --selftest`：查 FFmpeg / ffprobe / libmpv / 模型 / 各依赖，缺什么写一句“放哪、怎么放”，退出码 0 = 齐；
+- `PigHoushCut.exe --gui-smoke <截图.png>`：真起主窗、抓一张图、走一遍关窗流程，退出码 0 = 界面能起来。
+
+模型（约 1.9 GB）不进主包，解压到包内 `runtime\models\` 即可（目录里有 `README.txt` 说明结构）。缺模型只影响右栏 AI 页，剪辑与导出照常。
+
+包内第三方组件（FFmpeg、libmpv、Qt 等）的许可与源码获取见 [THIRD-PARTY.md](THIRD-PARTY.md)。
+
 ## 界面
 
 深色主题（打开一个五轨演示工程的状态）：
@@ -179,7 +197,9 @@ qss 是生成物：`assets/theme_dark.qss` / `theme_light.qss` 由 `tools/make_t
 
 完整的版本记录见 [CHANGELOG.md](CHANGELOG.md)。
 
-**最新：v0.7.110** · 基础剪辑实测修复：**一次分割只压一条撤销**。`split_at_playhead()` 原来逐段 `push`，带原声的素材按一次 `Ctrl+B` 要按两次 `Ctrl+Z` 才回得去；现在多段 `SplitClip` 打包成 `Group("分割 N 段")`。真主窗探针 32/32 PASS，冒烟 61/61。渲染链未变。
+**最新：v0.7.111** · 关窗不再“假死” + 出免安装包。新增 `tools\build_frozen.ps1`：一条命令出 `PigHoushCut-<版本>-win64.zip`（PyInstaller onedir，自带 FFmpeg/libmpv，模型单独放），包内 `PigHoushCut.exe --selftest` 查依赖、`--gui-smoke` 起界面自验；路径改由 `app/roots.py` 统一（打包后根 = exe 同级）。第三方组件许可见 [THIRD-PARTY.md](THIRD-PARTY.md)。`closeEvent` 里那句“还有未保存的修改”模态框在脚本/跑批里没人点，`box.exec()` 会一直挂着，以前被当成 mpv 析构卡死（两份冒烟在批里 180s TIMEOUT）。新增 `PIGCUT_NO_CONFIRM=1`：非交互场景按“不保存”直接放行，GUI 行为不变。原 180s TIMEOUT 的 `_smoke_v0778` / `_smoke_v0785` 现在自然 exit=0。
+
+**前序：v0.7.110** · 基础剪辑实测修复：**一次分割只压一条撤销**。`split_at_playhead()` 原来逐段 `push`，带原声的素材按一次 `Ctrl+B` 要按两次 `Ctrl+Z` 才回得去；现在多段 `SplitClip` 打包成 `Group("分割 N 段")`。真主窗探针 32/32 PASS，冒烟 61/61。渲染链未变。
 
 **前序：v0.7.109** · 特效 17 → 18 种：**泛光（真 bloom）**。`split → gblur(σ=24) → blend=screen` 在 RGB（`gbrp`）里合，`FX_CHAINS` 从只支持线性链扩成支持多 pad 链；V2 叠层保留原 alpha，轮廓不糊。审计 18/18 PASS，证据图 [docs/v0.7.109.png](docs/v0.7.109.png)。
 

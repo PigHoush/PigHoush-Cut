@@ -19,8 +19,8 @@ from pathlib import Path
 
 from ..model.media import MediaItem
 from ..model.project import FPS
+from ..roots import ROOT  # noqa: E402  —— 打包后根目录由 exe 位置决定
 
-ROOT = Path(__file__).resolve().parents[2]
 THUMB_CACHE = ROOT / "runtime" / "cache" / "thumbs"
 
 VIDEO_EXT = {".mp4", ".mov", ".mkv", ".avi", ".webm", ".m4v", ".wmv", ".flv", ".ts", ".mts", ".m2ts"}

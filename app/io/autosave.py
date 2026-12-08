@@ -17,8 +17,8 @@ import hashlib
 import json
 import time
 from pathlib import Path
+from ..roots import ROOT  # noqa: E402  —— 打包后根目录由 exe 位置决定
 
-ROOT = Path(__file__).resolve().parents[2]
 DIR = ROOT / "runtime" / "autosave"
 META_KEY = "pigcut_autosave"
 MAX_KEEP = 12                     # 槽文件最多留这么多，多了按时间淘汰最旧

@@ -10,6 +10,8 @@ $summary = Join-Path $out "_summary.txt"
 "=== 全量回归 $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss') ===" | Set-Content -Encoding utf8 $summary
 $env:PIGCUT_NO_PROXY = "1"
 $env:PIGCUT_NO_RECOVER = "1"
+# v0.7.111：跑批里没人点“未保存修改”模态框，不跳过就会挂在 close()（以前的“退出卡死”）
+$env:PIGCUT_NO_CONFIRM = "1"
 $env:PIGCUT_THEME = "dark"
 $env:OPENCV_LOG_LEVEL = "ERROR"
 $env:PYTHONIOENCODING = "utf-8"

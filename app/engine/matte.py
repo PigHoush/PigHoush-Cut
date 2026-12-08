@@ -18,8 +18,8 @@ from pathlib import Path
 from PySide6.QtCore import QThread, Signal
 
 from ..io.probe import display_rotation
+from ..roots import ROOT  # noqa: E402  —— 打包后根目录由 exe 位置决定
 
-ROOT = Path(__file__).resolve().parents[2]
 CACHE = ROOT / "runtime" / "cache" / "matte"
 OUT_W, OUT_H = 960, 540
 DEFAULT_ROI = (0.16, 0.03, 0.68, 0.94)

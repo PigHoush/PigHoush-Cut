@@ -9,8 +9,8 @@ palette 模块属性（pal.QSS / pal.LOGO），不要 `from ... import QSS` 冻�
 """
 import os
 from pathlib import Path
+from ..roots import ROOT  # noqa: E402  —— 打包后根目录由 exe 位置决定
 
-ROOT = Path(__file__).resolve().parents[2]
 
 THEMES = {
     "dark": dict(

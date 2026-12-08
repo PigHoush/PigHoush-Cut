@@ -15,8 +15,8 @@ import wave
 from pathlib import Path
 
 import numpy as np
+from ..roots import ROOT  # noqa: E402  —— 打包后根目录由 exe 位置决定
 
-ROOT = Path(__file__).resolve().parents[2]
 CACHE = ROOT / "runtime" / "cache" / "sfx"
 MUSIC_DIR = ROOT / "runtime" / "media" / "music"
 SFX_DIR = ROOT / "runtime" / "media" / "sfx"

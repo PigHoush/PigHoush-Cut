@@ -25,8 +25,8 @@ from difflib import SequenceMatcher
 from pathlib import Path
 
 from PySide6.QtCore import QObject, Signal
+from ..roots import ROOT  # noqa: E402  —— 打包后根目录由 exe 位置决定
 
-ROOT = Path(__file__).resolve().parents[2]
 MODEL_ROOT = ROOT / "runtime" / "models" / "whisper"
 CACHE = ROOT / "runtime" / "cache" / "ai"
 

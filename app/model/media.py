@@ -8,8 +8,8 @@ from __future__ import annotations
 import random
 from dataclasses import dataclass
 from pathlib import Path
+from ..roots import ROOT  # noqa: E402  —— 打包后根目录由 exe 位置决定
 
-ROOT = Path(__file__).resolve().parents[2]
 THUMB_DIR = ROOT / "assets" / "thumbs"
 
 # kind → 插入到哪条轨

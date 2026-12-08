@@ -17,6 +17,7 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox,
 
 from ..engine.exporter import PROFILES, nvenc_available
 from ..model.project import FPS, fmt_tc
+from ..roots import ROOT  # noqa: E402  —— 打包后根目录由 exe 位置决定
 
 # 剪映面板的"码率：推荐 / 更高 / 自定义"。三档都是平均码率（ABR），
 # 推荐与更高按分辨率算自动值，自定义用用户填的数。
@@ -136,7 +137,7 @@ class ExportDialog(QDialog):
         self.ed_name.setObjectName("ExportCombo")
 
         self.ed_dir = QLineEdit()
-        base = Path(out_dir) if out_dir else (Path(__file__).resolve().parents[2] / "exports")
+        base = Path(out_dir) if out_dir else (ROOT / "exports")
         self.ed_dir.setText(str(base))
         self.ed_dir.setObjectName("ExportCombo")
         self.btn_dir = QPushButton("浏览…")

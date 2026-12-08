@@ -1,5 +1,88 @@
+"""入口。
+
+- 正常：起 Qt 主窗
+- `--selftest`：只查依赖（FFmpeg / libmpv / 模型），不 import Qt 界面，打包后可直接验证。
+  --windowed 打包的 exe 没有 stdout，所以同时写一份 `selftest.txt`（可用 PIGCUT_SELFTEST_OUT
+  指定路径），构建脚本据此判 0/3。
+"""
+import os
 import sys
-from app.ui.main_window import run
+from pathlib import Path
+
+
+def main() -> int:
+    if "--selftest" in sys.argv[1:]:
+        from app.selfcheck import format_report, run_checks
+        items = run_checks()
+        report = format_report(items)
+        out = os.environ.get("PIGCUT_SELFTEST_OUT")
+        if out:
+            target = Path(out)
+        else:
+            from app.roots import ROOT
+            target = ROOT / "selftest.txt"
+        try:
+            target.write_text(report + "\n", encoding="utf-8")
+        except Exception:      # noqa: BLE001 —— 写盘失败不该让自检本身崩掉
+            pass
+        if sys.stdout is not None:
+            print(report)
+        return 0 if all(i.ok for i in items) else 3
+    if "--gui-smoke" in sys.argv[1:]:
+        # 打包后验“UI 真能起来”：建主窗 → 跑事件循环 → 抓一张图 → 正常关窗退出。
+        # 与 --shot 的区别是不靠 QTimer 里的 win.grab 慢慢等，失败会直接非 0 退出。
+        return _gui_smoke()
+    from app.ui.main_window import run
+    return run()
+
+
+def _gui_smoke() -> int:
+    """免安装包验收用：起主窗、抓图、走 closeEvent 收尾。"""
+    argv = sys.argv[1:]
+    out = ""
+    if "--gui-smoke" in argv:
+        i = argv.index("--gui-smoke")
+        if len(argv) > i + 1 and not argv[i + 1].startswith("--"):
+            out = argv[i + 1]
+    os.environ.setdefault("PIGCUT_NO_CONFIRM", "1")     # 脚本里没人点保存确认
+    os.environ.setdefault("PIGCUT_NO_SELFCHECK", "1")
+    from PySide6.QtWidgets import QApplication
+    from app.ui import palette as pal
+    from app.ui.main_window import MainWindow, setup_app
+    from app.roots import ROOT
+
+    app = QApplication.instance() or QApplication(sys.argv)
+    setup_app(app)
+    win = MainWindow()
+    win.resize(1600, 900)
+    win.show()
+    for _ in range(12):
+        app.processEvents()
+        QApplication.processEvents()
+    lines: list[str] = []
+    code = 0
+    if out:
+        Path(out).parent.mkdir(parents=True, exist_ok=True)
+        ok = win.grab().save(out)
+        size = Path(out).stat().st_size if Path(out).exists() else 0
+        lines.append(f"[gui-smoke] 抓图 {out} -> save={ok} size={size}")
+        if not (ok and size > 0):
+            code = 4
+    lines.append(f"[gui-smoke] 轨道 {len(win.project.tracks)} 条，片段 {len(win.project.all_clips())} 条，"
+                 f"主题 {pal.THEME}")
+    win.close()
+    lines.append("[gui-smoke] close() 返回")
+    report = "\n".join(lines)
+    # windowed 打包的 exe 没有 stdout：日志与截图（.log）写在一起，构建脚本读那边
+    log = Path(out + ".log") if out else (ROOT / "gui-smoke.log")
+    try:
+        log.write_text(report + "\n", encoding="utf-8")
+    except Exception:      # noqa: BLE001
+        pass
+    if sys.stdout is not None:
+        print(report, flush=True)
+    return code
+
 
 if __name__ == "__main__":
-    sys.exit(run())
+    sys.exit(main())

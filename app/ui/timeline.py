@@ -32,6 +32,7 @@ from ..model.commands import max_id
 from ..model.media import KIND_TRACK, MEDIA_MIME, MediaItem
 from ..model.project import (FPS, TRACK_COLORS, TRACK_H_DEFAULT, TRACK_H_MAX,
                              TRACK_H_MIN, Clip, Project, Track, fmt_tc)
+from ..roots import ROOT  # noqa: E402  —— 打包后根目录由 exe 位置决定
 
 RULER_H = 26
 ROW_H = TRACK_H_DEFAULT      # 标准行高（每轨可在 TRACK_H_MIN..MAX 间单独调）
@@ -551,7 +552,7 @@ class TimelineView(QWidget):
                 from PySide6.QtCore import QUrl
                 from PySide6.QtMultimedia import QSoundEffect
                 eff = QSoundEffect(self)
-                wav = Path(__file__).resolve().parents[2] / "assets" / "snap.wav"
+                wav = ROOT / "assets" / "snap.wav"
                 eff.setSource(QUrl.fromLocalFile(str(wav)))
                 eff.setVolume(0.35)
                 self._snap_snd = eff

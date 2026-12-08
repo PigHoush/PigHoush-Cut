@@ -17,6 +17,7 @@ from pathlib import Path
 
 import numpy as np
 from PySide6.QtCore import QThread, Signal
+from ..roots import ROOT  # noqa: E402  —— 打包后根目录由 exe 位置决定
 
 SR = 800          # 解码采样率，只保留包络，不需要高频
 FRAME = 8          # 8 个样本 = 10 ms 一帧包络
@@ -33,7 +34,7 @@ def _ff() -> str:
     exe = os.environ.get("PIGCUT_FFMPEG") or shutil.which("ffmpeg")
     if exe and Path(exe).exists():
         return exe
-    root = Path(__file__).resolve().parents[2]
+    root = ROOT
     for p in (root / "runtime" / "ffmpeg" / "bin" / "ffmpeg.exe",
               root / "runtime" / "ffmpeg" / "bin" / "ffmpeg",
               r"C:\ffmpeg\bin\ffmpeg.exe",
