@@ -88,6 +88,26 @@ pwsh -NoProfile -File tools\build_frozen.ps1 -NoFFmpeg  # 不带 FFmpeg，首启
 
 包内第三方组件（FFmpeg、libmpv、Qt 等）的许可与源码获取见 [THIRD-PARTY.md](THIRD-PARTY.md)。
 
+## 安装版（安装器）
+
+不想解压、想要开始菜单和「卸载」入口的，用安装器（Inno Setup 6）：
+
+```powershell
+pwsh -NoProfile -File tools\build_installer.ps1             # 复用已有冻结目录，重压约 10 分钟
+pwsh -NoProfile -File tools\build_installer.ps1 -NoModels   # 不带核心模型，setup 体积小一半
+```
+
+产物 `runtime\build_installer\out\PigHoushCut-<版本>-win64-setup.exe`（v0.8.3 实测 747.9 MB）。默认勾选「核心 AI 模型」（约 486 MB），装完 `--selftest` 就是 `合计 8 项，缺 0 项`；medium 模型仍按 [MODELS.md](MODELS.md) 单独放进 `runtime\models\whisper\medium`。
+
+静默装 / 静默卸（也用来做发布前验收）：
+
+```powershell
+.\PigHoushCut-0.8.3-win64-setup.exe /VERYSILENT /DIR="D:\Apps\PigHoush Cut"
+& "D:\Apps\PigHoush Cut\unins000.exe" /VERYSILENT
+```
+
+安装器 `PrivilegesRequired=lowest`（不弹 UAC）、`ArchitecturesAllowed=x64compatible`（只允许 64 位）；卸载只删程序文件与 `runtime\cache`，`runtime\models`、导出目录与用户素材不动。
+
 ## 界面
 
 深色主题（打开一个五轨演示工程的状态）：

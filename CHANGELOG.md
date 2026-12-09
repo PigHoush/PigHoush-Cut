@@ -14,6 +14,15 @@
 
 **实测**（`tools\_smoke_v083_multiface.py`，**18/18 PASS**）：自建两脸素材（640×360，两张脸各占宽 30%）检出 2 条轨迹、分居左右 cx 0.18 / 0.82；`plan` 给两个框 198×174 与 192×172、x 表达式互不相同；真渲像素差 **左脸 60.82 / 右脸 60.83**、椭圆外背景 **3.00**；同一张脸单独处理作为对照基线通过。回归：美颜追脸审计 **19/19**、基础剪辑冒烟 **61/61**。证据图 `docs\v0830.png`。
 
+### v0.8.3 附 · 安装器（Inno Setup 6，同日）
+
+解压即用有门槛：找目录、解压、模型包放哪容易错。这一版加了安装版 exe。
+
+- `tools\build_installer.ps1`（新，187 行）：复用 `runtime\build_frozen\dist\PigHoushCut`，版本号从 `ENGINE_TAG` 读，core 模型（face / vocals / whisper-small）解进 stage 一起打包，medium 不内置（1348 MB，装完在 `runtime\models\README.txt` 里给下载指引）。`PrivilegesRequired=lowest`（不弹 UAC）、`ArchitecturesAllowed=x64compatible`、lzma2/ultra64 solid。
+- **修掉一个静默安装才暴露的 bug**：任务行原来写 `Flags: checkedonce`，`/VERYSILENT` 安装时不会自动勾选「核心 AI 模型」，装完 `runtime\models` 只有一份 README.txt（12 个模型文件一个没落），`--selftest` 报「缺 1 项 AI 模型包」。改成不带 Flags（默认勾选，交互安装里仍可手动取消），注释里记下原因。
+- 实测（`PigHoushCut-0.8.3-win64-setup.exe`，**747.9 MB**，SHA256 `4548c08c437db5889c9934c18151781750de2868b062f89967c77b9eb0d3cd77`）：ISCC 编译 615.9 s；静默装 `/VERYSILENT` **83 s**、模型 12 个文件 **530.7 MB** 全部落盘；装完 `--selftest` **8 项缺 0 项**、`--gui-smoke` exit=0 抓图 **73,803 B**；`unins000.exe /VERYSILENT` 退出 0，程序文件全清（只剩运行时自己生成的 `runtime\media` 占位与测试产物）。
+- 对照：修复前的同版本 setup（SHA256 `30c46bce…585c`）静默装只要 38 s、模型 0 个 —— 时间差就是被漏掉的那 530 MB。
+
 **已知边界**（与 v0.7.104 相同，未扩大）：任意角度旋转 / 倒放 / 定格 / 动态缩放下仍回落整帧；3 张是上限，群戏里第四张之后不处理。
 
 ### v0.8.2 · 泛光不再静默失效（2026-12-09）
