@@ -2,6 +2,46 @@
 
 按版本倒序。每条都带实测数字，不做「已优化」这类空话。
 
+### v0.8.11 · 基座 A：ffmpeg/ffprobe 定位只留一处（2026-12-09）
+
+这一版不讲体验，讲底座。之前 ffmpeg 的查找逻辑在工程里散成 5 份，语义还不一致：
+`probe._tool` 只查 PATH；`ai_jobs.ff()` 只查 PATH；`onset/speakers/sync` 各自抄一份带
+`runtime\ffmpeg\bin` 回退的候选链；`selfcheck` 又是自己一份。结果是**自检报「有 FFmpeg」**
+和**实际跑起来找不到 ffmpeg** 可以同时成立，开发机靠 PATH 里那份
+`C:\Users\Lemonkalily\Tools\ffmpeg-9.0.2` 蒙过去，装到别人机器上才暴露。而 `runtime\ffmpeg`
+这个本该兜底的目录，工程里**根本不存在**。
+
+改动：
+1. `app\proc.py` 里加唯一一条定位链 `tool_candidates()`：
+   `PIGCUT_FFMPEG`（填目录或 exe，ffprobe 取同目录）→ `<ROOT>\runtime\ffmpeg\bin\<name>` →
+   `shutil.which` → `C:\ffmpeg\bin` / `/usr/bin`。对外是 `tool(name)`（找不到直接抛 RuntimeError，
+   提示写清两个补救办法）与 `tool_or_none(name)`（自检用，不抛）。
+2. `onset._ff()` / `speakers._ff()` / `sync._ff()` / `ai_jobs.ff()` 全部改成 `return _tool_path("ffmpeg")`，
+   只把 RuntimeError 换成本模块的异常类型，候选链删干净。
+3. `selfcheck.find_ffmpeg()` / `find_ffprobe()` 改成同一个 `tool_or_none()` —— 自检结论与实际运行
+   同源，不会再出现「自检绿、跑起来红」。
+4. `sync.audio_duration()` 里那句 `shutil.which("ffprobe")` + `_ff().with_name` 兜底也删了，
+   统一走 `tool("ffprobe")`。
+5. 把 ffmpeg 9.0.2 的 `ffmpeg.exe`（227,823,104 B）与 `ffprobe.exe`（227,621,376 B）拷进
+   `runtime\ffmpeg\bin\`，工程自带，运行不再依赖 PATH。（`ffplay.exe` 用不到，没拷。）
+
+验证（`tools\_audit_toolpath_1209.py`：先把 PATH 里所有含 ffmpeg 的目录剔掉，再断言）：
+`PATH 里还有 ffmpeg: False` → `proc` 解析到 `runtime\ffmpeg\bin\ffmpeg.exe` / `ffprobe.exe`；
+`selfcheck` 与 `proc` 完全同一路径；`onset` / `speakers` / `sync` / `ai_jobs` 四个 `_ff()` 返回
+同一个路径；真跑一遍 `probe` 读到 1920×1080@30、`make_thumb` 出图 6,312 B；`ffmpeg -version`
+= `ffmpeg version 9.0.2-full_build-www.gyan.dev`。**PASS=10 FAIL=0**。
+
+`--selftest` 8 项缺 0 项，两项路径都指向工程内：`FFmpeg：...\runtime\ffmpeg\bin\ffmpeg.exe`、
+`ffprobe：...\runtime\ffmpeg\bin\ffprobe.exe`。
+
+回归：合成 15/15、预览 15/15、基础剪辑 61/61、导入异步 6/6、直通 UI 8/8（首跑一项耗时
+断言 318 ms > 260 ms 的阈值 FAIL，复跑 256 ms 绿，属计时抖动；判定依据是耗时远低于重渲的
+0.35~0.45 s）。`--version` → `v0.8.11`。
+
+**取舍 / 代价**：工程体积 +455 MB（两份 227 MB 的 full build）。换来的是「拷到任何一台
+Windows 上都能跑」，不用再让用户自己装 ffmpeg 或配 PATH。`runtime/` 在 `.gitignore` 内，
+二进制不入库；打安装包时由构建脚本从 runtime 拷进去。
+
 ### v0.8.10 · 导入只剩 ffprobe（2026-12-09）
 
 v0.8.9 把黑窗和首次预览解决了，剩下最刺眼的是「导入素材」本身：每个文件在主线程里
@@ -305,7 +345,6 @@ format=gbrp[a] → split=2[b][c] → [c]gblur=sigma=24[z] → [b][z]blend=all_mo
 审计取样全部走「边界位置」：缩放用静态 `smptebars` 的竖条边界，按中心 960 缩放后配对；抖动用 20/235 硬边灰度条，逐条边界取梯度峰值。中间踩过两次判据坑：`testsrc2` 自带运动元素，缩放反推 k 必然失配；灰度条写成 `smptebars + format=gray` 时条边界太软，量不出 ±9px。
 
 回归 `tools\run_all_checks_timeout.ps1` 142 份 **139 份 exit=0**，3 条非 0 与上一轮完全一致（`_smoke_preview` exit=1、`_smoke_v0778` TIMEOUT 180s、`_smoke_v0785` exit=1），属已知抖动，不是本轮引入。
-
 
 ### v0.7.107 · 转场与特效各扩 4 种（2026-12-08）
 
@@ -1883,8 +1922,4 @@ v0.7.58 窄窗时把播控条上的总时长 / 整条时间轴 / 倍速 / 音量
 - 顶栏 / 播放条图标改为 MDL2 字体图标，解决 emoji 彩色字形问题。
 - 预览区改为 16:9 letterbox 自绘，避免拉伸变形。
 - 截图：`docs/U1_shot.png`（1920×1080，离屏渲染）。
-
-
-
-
 

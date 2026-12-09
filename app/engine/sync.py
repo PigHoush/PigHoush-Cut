@@ -17,6 +17,7 @@ from pathlib import Path
 
 import numpy as np
 from PySide6.QtCore import QThread, Signal
+from ..proc import tool as _tool_path   # v0.8.11：唯一的 ffmpeg/ffprobe 定位
 from ..roots import ROOT  # noqa: E402  —— 打包后根目录由 exe 位置决定
 
 SR = 800          # 解码采样率，只保留包络，不需要高频
@@ -30,18 +31,11 @@ class SyncError(RuntimeError):
 
 
 def _ff() -> str:
-    """ffmpeg 定位：PIGCUT_FFMPEG 环境变量 → PATH → 工程内 runtime\ffmpeg\bin → 常见安装路径。"""
-    exe = os.environ.get("PIGCUT_FFMPEG") or shutil.which("ffmpeg")
-    if exe and Path(exe).exists():
-        return exe
-    root = ROOT
-    for p in (root / "runtime" / "ffmpeg" / "bin" / "ffmpeg.exe",
-              root / "runtime" / "ffmpeg" / "bin" / "ffmpeg",
-              r"C:\ffmpeg\bin\ffmpeg.exe",
-              "/usr/bin/ffmpeg"):
-        if Path(p).exists():
-            return p
-    raise SyncError("找不到 ffmpeg（PATH 里没有）")
+    """ffmpeg 定位（v0.8.11 起统一走 app.proc.tool）。"""
+    try:
+        return _tool_path("ffmpeg")
+    except RuntimeError as e:
+        raise SyncError(str(e))
 
 
 def _no_window() -> dict:
@@ -53,10 +47,7 @@ def _no_window() -> dict:
 
 def audio_duration(src: str) -> float:
     """秒；没有音轨 / 读不到返回 0。"""
-    exe = shutil.which("ffprobe")
-    if not exe:
-        cand = Path(_ff()).with_name("ffprobe.exe")
-        exe = str(cand) if cand.exists() else "ffprobe"
+    exe = _tool_path("ffprobe")
     try:
         r = subprocess.run([exe, "-v", "error", "-select_streams", "a:0",
                             "-show_entries", "stream=duration:format=duration",

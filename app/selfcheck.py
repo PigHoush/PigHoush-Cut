@@ -29,25 +29,14 @@ class Item:
 
 
 def find_ffmpeg() -> str | None:
-    """与 onset/speakers/sync 同一套顺序，但只做查找、不抛异常。"""
-    exe = os.environ.get("PIGCUT_FFMPEG") or shutil.which("ffmpeg")
-    if exe and Path(exe).exists():
-        return exe
-    for p in (ROOT / "runtime" / "ffmpeg" / "bin" / "ffmpeg.exe",
-              ROOT / "runtime" / "ffmpeg" / "bin" / "ffmpeg",
-              r"C:\ffmpeg\bin\ffmpeg.exe",
-              "/usr/bin/ffmpeg"):
-        if Path(p).exists():
-            return str(p)
-    return None
+    """v0.8.11：与运行期共用同一套定位（app.proc.tool），自检结论才和实际跑的一致。"""
+    from .proc import tool_or_none
+    return tool_or_none("ffmpeg")
 
 
 def find_ffprobe() -> str | None:
-    ff = find_ffmpeg()
-    if not ff:
-        return None
-    cand = Path(ff).with_name("ffprobe.exe" if ff.lower().endswith(".exe") else "ffprobe")
-    return str(cand) if cand.exists() else None
+    from .proc import tool_or_none
+    return tool_or_none("ffprobe")
 
 
 MODELS = (

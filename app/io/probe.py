@@ -12,13 +12,13 @@ from __future__ import annotations
 
 import hashlib
 import json
-import shutil
 from dataclasses import dataclass
 from pathlib import Path
 
 from ..model.media import MediaItem
 from ..model.project import FPS
 from ..proc import run as _run      # 无控制台黑窗（打包后是 GUI 父进程）
+from ..proc import tool as _tool_path    # v0.8.11：唯一的 ffmpeg/ffprobe 定位
 from ..roots import ROOT  # noqa: E402  —— 打包后根目录由 exe 位置决定
 
 THUMB_CACHE = ROOT / "runtime" / "cache" / "thumbs"
@@ -49,10 +49,7 @@ class MediaInfo:
 
 
 def _tool(name: str) -> str:
-    p = shutil.which(name)
-    if not p:
-        raise RuntimeError(f"找不到 {name}，请确认 ffmpeg 在 PATH 里")
-    return p
+    return _tool_path(name)     # v0.8.11：定位只留 app.proc.tool 一处
 
 
 def kind_of(path: Path) -> str:

@@ -26,6 +26,7 @@ from pathlib import Path
 
 from PySide6.QtCore import QObject, Signal
 from ..proc import run as _run      # 无控制台黑窗
+from ..proc import tool as _tool_path   # v0.8.11：唯一的 ffmpeg/ffprobe 定位
 from ..roots import ROOT  # noqa: E402  —— 打包后根目录由 exe 位置决定
 
 MODEL_ROOT = ROOT / "runtime" / "models" / "whisper"
@@ -90,10 +91,8 @@ def best_model() -> str:
 
 
 def ff() -> str:
-    exe = shutil.which("ffmpeg")
-    if not exe:
-        raise RuntimeError("找不到 ffmpeg（PATH 里没有）")
-    return exe
+    """ffmpeg 定位（v0.8.11 起统一走 app.proc.tool，不再只看 PATH）。"""
+    return _tool_path("ffmpeg")
 
 
 def _probe(src: str):
