@@ -1567,7 +1567,7 @@ class SetProjectFps(Command):
 
 
 class UndoStack:
-    """线性撤销栈；不做分支。深度 200，够剪一条片。"""
+    """线性撤销栈；不做分支。深度来自 config.json `undo_depth`（默认 200），夹到 20–5000。"""
 
     def __init__(self, depth: int = 200):
         self.depth = depth
