@@ -10,6 +10,7 @@
 - `log_dir`           构建/诊断日志目录（默认 runtime\\cache）
 - `cache_keep_days`   `--clean-cache` 的天数（0 = 用各类默认：分段/预览/未归类 7 天，其余 30 天）
 - `cache_max_mb`      缓存体积上限（0 = 不限；超了从最旧的孤儿文件删）
+- `undo_depth`        撤销栈深度（默认 200；夹到 20–5000，太小会一剪就丢历史）
 """
 from __future__ import annotations
 
@@ -26,6 +27,7 @@ DEFAULTS = {
     "log_dir": "runtime\\cache",
     "cache_keep_days": 0,
     "cache_max_mb": 0,
+    "undo_depth": 200,
 }
 
 ENV_MAP = {
@@ -35,6 +37,7 @@ ENV_MAP = {
     "PIGCUT_LOG_DIR": "log_dir",
     "PIGCUT_CACHE_KEEP_DAYS": "cache_keep_days",
     "PIGCUT_CACHE_MAX_MB": "cache_max_mb",
+    "PIGCUT_UNDO_DEPTH": "undo_depth",
 }
 
 
@@ -80,6 +83,19 @@ def resolve(value: str) -> Path:
         return Path()
     p = Path(v)
     return p if p.is_absolute() else ROOT / p
+
+
+def num(field: str, default: int = 0, lo: int = 0, hi: int = 10 ** 9) -> int:
+    """取整数型字段；空值/坏值退回 default，结果夹在 [lo, hi]。
+
+    config.json 是给人手改的，写错一个字母不该让程序崩在上。
+    """
+    raw = str(load().get(field, default) or "").strip().strip('"')
+    try:
+        v = int(float(raw)) if raw else int(default)
+    except Exception:              # noqa: BLE001
+        v = int(default)
+    return max(lo, min(hi, v))
 
 
 def path(field: str) -> Path:

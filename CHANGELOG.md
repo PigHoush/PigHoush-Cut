@@ -2,6 +2,23 @@
 
 按版本倒序。每条都带实测数字，不做「已优化」这类空话。
 
+### v0.8.15 · 撤销栈深度进 config.json（2026-12-09）
+
+`UndoStack(depth=200)` 写死在 `app\model\commands.py`，两个创建点（`MainWindow.load_project`、
+`TimelineView.__init__`）都用默认值。200 对一条片子够用，但深度是"手感"参数，按 PigHoush 的老规矩
+（能改的东西只写 config.json）收进去：
+
+- `config.json` 新增 `undo_depth`（默认 200）；`app\config.py` 新增 `num(field, default, lo, hi)`
+  —— 空值、写错的字母、负数一律退回默认或夹取，不让程序崩在上。
+- 夹取范围 **20–5000**：低于 20 会一剪就丢历史，再高纯属占内存（每条命令只存引用，实际占用很小）。
+- 环境变量 `PIGCUT_UNDO_DEPTH` 优先于文件（脚本/构建临时覆盖）。
+- 两个创建点改读 `config.num("undo_depth", 200, 20, 5000)`。
+
+回归 `tools\_smoke_undo_depth.py` **15/15 PASS**：默认 200、读 50、10→夹 20、99999→夹 5000、
+"abc"→回 200、`" 120 "`→120、缺字段→200、env 盖文件、压 60 条只留 50（且留下的是最新 10+）、
+真窗口 `load_project` 后栈深随 config 变（120 → 40）。
+另跑 basicedit 61/61、画布 UI 19/19、`--selftest` 8 项缺 0。
+
 ### v0.8.14 · 画布/背景改动进撤销栈（2026-12-09）
 
 一直挂着两条 pending（画布比例的「UI 入口」与「测试与回归」）。查下来入口早在 v0.7.40 就有了

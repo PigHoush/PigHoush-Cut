@@ -3250,7 +3250,7 @@ class MainWindow(QMainWindow):
         self.view.selection.clear()
         self.view.playhead = 0
         self.view.scroll_x = 0.0
-        self.view.undo_stack = UndoStack()
+        self.view.undo_stack = UndoStack(depth=self._undo_depth())
         self.view.undo_stack.changed = self.view._on_undo_changed
         self.view.setMinimumHeight(self.view.height_hint())
         self.view.update()
@@ -6801,6 +6801,14 @@ class MainWindow(QMainWindow):
                 str(getattr(self.project, "bg_fill", "black") or "black"),
                 str(getattr(self.project, "bg_color", "") or ""),
                 float(getattr(self.project, "bg_blur", 0.0) or 0.0))
+
+    def _undo_depth(self) -> int:
+        """v0.8.15：撤销栈深度读 config.json 的 `undo_depth`（默认 200，夹到 20–5000）。"""
+        try:
+            from .. import config as _cfg
+            return _cfg.num("undo_depth", 200, 20, 5000)
+        except Exception:                     # noqa: BLE001
+            return 200
 
     def _undo_edit(self):
         """撤销：时间轴重建之外，右栏也要回到模型现状（粘贴属性/分通道调色才回显）"""

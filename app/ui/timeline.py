@@ -157,7 +157,12 @@ class TimelineView(QWidget):
         self._clipboard: list[tuple[str, Clip]] = []   # 复制/剪切出来的片段（轨 tag + 快照）
         self._paste_count = 0                          # 粘贴过几次，状态栏提示用
         self._attr_clip: dict = {}                     # v0.7.40 属性剪贴板
-        self.undo_stack = UndoStack()
+        try:
+            from .. import config as _cfg
+            _depth = _cfg.num("undo_depth", 200, 20, 5000)
+        except Exception:                 # noqa: BLE001
+            _depth = 200
+        self.undo_stack = UndoStack(depth=_depth)
         self.undo_stack.changed = self._on_undo_changed
         self._mc_sync_worker = None      # 多机位音频同步分析线程
 
