@@ -37,11 +37,24 @@ TOOLS = {
 }
 CACHE_DIRNAME = "lut"
 LUT_SIZE = 65          # 导出；预览用 33（见 compositor 的 grade_size）
-ALGO = "g3"            # 合成口径一改就换它，否则旧 .cube 会被当缓存复用
+ALGO = "g4"            # 合成口径一改就换它，否则旧 .cube 会被当缓存复用（g4：mired 色温 + 曝光曲线 1.15）
 
 GAMMA = 2.2            # 显示 gamma：视频按 BT.709 ≈ 2.2 处理，够用且与 ffmpeg 口径接近
 EV_SPAN = 2.5          # 亮度 ±100 对应的曝光范围（±2.5 EV）
+EV_CURVE = 1.15        # 滑块响应曲线：>1 把中段压细，1.0 = 线性。1.15 时 ±10 也能看出变化
 LUMA = (0.2126, 0.7152, 0.0722)   # Rec.709 亮度系数
+
+# ---- 色温：按 mired（微倒度）线性，暖冷两侧一样重 ----
+# 旧口径是 `6500 + temp*35`（开尔文线性），结果 6500→3000K 差 179 mired、
+# 6500→10000K 只差 54 mired —— 暖侧是冷侧的 3.3 倍，冷色滑到 +50 几乎看不出。
+# mired 是等感知尺度：两侧各 ±85 mired（≈4200K / ≈14500K），拖同样多、变色一样多。
+NEUTRAL_MIRED = 1e6 / 6500.0
+TEMP_MIRED_SPAN = 85.0
+
+
+def _k_from_temp(temp: float) -> float:
+    m = NEUTRAL_MIRED - float(temp) / 100.0 * TEMP_MIRED_SPAN
+    return max(1e6 / 400.0, min(1e6 / 40.0, 1e6 / m))   # 2500K–25000K，Planck 近似再钳一次
 
 # ---- 白平衡：黑体轨迹 + Bradford 色适应 ----
 _BFD = np.array([[0.8951, 0.2664, -0.1614],
@@ -79,16 +92,14 @@ def _cat(src_xyz: np.ndarray, dst_xyz: np.ndarray) -> np.ndarray:
 def wb_matrix(temp: float, tint: float) -> np.ndarray:
     """线性 RGB 的白平衡矩阵：6500K 中性 → 目标色温 + 绿/品红偏移。
 
-    temp 口径沿用旧滑杆：-100 → 3000K（暖），0 → 6500K，+100 → 10000K（冷）。
-    tint 正 = 偏绿、负 = 偏品红，幅度收在 0.12 内避免肤色发绿。
+    temp 按 mired 线性（±100 → ±85 mired，≈4300K / ≈14500K），两侧等量、等感知。
+    tint 正 = 偏绿、负 = 偏品红；G 与 R/B 各走 ±0.12，两方向幅度相同（旧版 0.12 / 0.06 不对称）。
     """
-    k = 6500.0 + float(temp) * 35.0
-    k = max(2000.0, min(12000.0, k))
+    k = _k_from_temp(temp)
     m_rgb = _XYZ2RGB @ _cat(_planck_xyz(6500.0), _planck_xyz(k)) @ _RGB2XYZ
     if abs(tint) > 0.01:
-        g = 1.0 + float(tint) / 100.0 * 0.12
-        rb = 1.0 - float(tint) / 100.0 * 0.06
-        m_rgb = np.diag([rb, g, rb]) @ m_rgb
+        t = max(-100.0, min(100.0, float(tint))) / 100.0 * 0.12
+        m_rgb = np.diag([1.0 - t, 1.0 + t, 1.0 - t]) @ m_rgb
     return m_rgb
 
 
@@ -140,9 +151,9 @@ def _apply_tech(rgb, s: dict):
         lin = lin @ wb_matrix(s["tp"], s["ti"]).T
         rgb = np.clip(lin, 0.0, 1.0) ** (1.0 / GAMMA)
     if abs(s["b"]) > 0.01:
-        # 曝光是乘性增益：±100 → ±2.5 EV，开方曲线让 ±10 这段也有细调手感
+        # 曝光是乘性增益：±100 → ±2.5 EV；EV_CURVE 让 ±10 这类细调也有可见变化
         v = max(-100.0, min(100.0, s["b"]))
-        ev = (1.0 if v >= 0 else -1.0) * (abs(v) / 100.0) ** 1.5 * EV_SPAN
+        ev = (1.0 if v >= 0 else -1.0) * (abs(v) / 100.0) ** EV_CURVE * EV_SPAN
         rgb = np.clip(rgb, 0.0, 1.0) ** GAMMA * (2.0 ** ev)
         rgb = np.clip(rgb, 0.0, 1.0) ** (1.0 / GAMMA)
     gm = min(3.0, max(0.3, s["gm"]))
