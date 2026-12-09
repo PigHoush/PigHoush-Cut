@@ -3405,7 +3405,12 @@ class MainWindow(QMainWindow):
             if status:
                 self._on_status(f"画布已是 {w}×{h}")
             return
-        self.project.canvas_w, self.project.canvas_h = w, h
+        cur = self.project.canvas()
+        # v0.8.14：画布/背景以前直接改属性、不进撤销栈（Ctrl+Z 撤不回来），现在一条撤销
+        self.view.undo_stack.push(BatchCommand(label="画面比例", cmds=[
+            SetProjectAttr(project=self.project, attr="canvas_w", before=cur[0], after=w),
+            SetProjectAttr(project=self.project, attr="canvas_h", before=cur[1], after=h),
+        ]))
         self._mark_dirty(True)
         self._after_canvas_change()
         if status:
@@ -3414,11 +3419,13 @@ class MainWindow(QMainWindow):
     def set_bg_fill(self, kind: str, *, status: bool = True):
         """背景填充：black / color / blur"""
         kind = kind if kind in {k for _n, k in BG_FILLS} else "black"
-        if str(self.project.bg_fill or "black") == kind:
+        before = str(self.project.bg_fill or "black")
+        if before == kind:
             if status:
                 self._on_status(f"背景已是{bg_name(kind)}")
             return
-        self.project.bg_fill = kind
+        self.view.undo_stack.push(SetProjectAttr(project=self.project, attr="bg_fill",
+                                                 before=before, after=kind))
         self._mark_dirty(True)
         self._after_canvas_change()
         if status:
@@ -3513,9 +3520,14 @@ class MainWindow(QMainWindow):
         c = QColorDialog.getColor(cur, self, "背景颜色")
         if not c.isValid():
             return
-        self.project.bg_color = c.name()
-        if str(self.project.bg_fill) != "color":
-            self.project.bg_fill = "color"
+        before_color = str(self.project.bg_color or "#ffffff")
+        before_fill = str(self.project.bg_fill or "black")
+        cmds = [SetProjectAttr(project=self.project, attr="bg_color",
+                               before=before_color, after=c.name())]
+        if before_fill != "color":
+            cmds.append(SetProjectAttr(project=self.project, attr="bg_fill",
+                                       before=before_fill, after="color"))
+        self.view.undo_stack.push(cmds[0] if len(cmds) == 1 else BatchCommand(label="背景颜色", cmds=cmds))
         self._mark_dirty(True)
         self._after_canvas_change()
         self._on_status(f"背景色 {c.name()} · 按空格重渲")
@@ -3526,9 +3538,14 @@ class MainWindow(QMainWindow):
             float(getattr(self.project, "bg_blur", 28.0) or 28.0), 2.0, 80.0, 1)
         if not ok:
             return
-        self.project.bg_blur = float(val)
-        if str(self.project.bg_fill) != "blur":
-            self.project.bg_fill = "blur"
+        before_blur = float(getattr(self.project, "bg_blur", 28.0) or 28.0)
+        before_fill = str(self.project.bg_fill or "black")
+        cmds = [SetProjectAttr(project=self.project, attr="bg_blur",
+                               before=before_blur, after=float(val))]
+        if before_fill != "blur":
+            cmds.append(SetProjectAttr(project=self.project, attr="bg_fill",
+                                       before=before_fill, after="blur"))
+        self.view.undo_stack.push(cmds[0] if len(cmds) == 1 else BatchCommand(label="背景模糊", cmds=cmds))
         self._mark_dirty(True)
         self._after_canvas_change()
         self._on_status(f"背景模糊 σ{val:.0f} · 按空格重渲")
@@ -6778,14 +6795,31 @@ class MainWindow(QMainWindow):
             self.stage.player.apply_look(clip)
         self._sync_drag_target()
 
+    def _look_sig(self):
+        """画布 + 背景有关的签名：撤销/重做后据此决定要不要重建预览。"""
+        return (self.project.canvas(),
+                str(getattr(self.project, "bg_fill", "black") or "black"),
+                str(getattr(self.project, "bg_color", "") or ""),
+                float(getattr(self.project, "bg_blur", 0.0) or 0.0))
+
     def _undo_edit(self):
         """撤销：时间轴重建之外，右栏也要回到模型现状（粘贴属性/分通道调色才回显）"""
+        sig = self._look_sig()
         self.view.undo()
         self._refresh_inspector()
+        if self._look_sig() != sig:      # v0.8.14：撤回了画布/背景，预览比例得跟着回
+            self._after_canvas_change()
+            w, h = self.project.canvas()
+            self._on_status(f"已撤销到画布 {w}×{h} · 按空格重渲")
 
     def _redo_edit(self):
+        sig = self._look_sig()
         self.view.redo()
         self._refresh_inspector()
+        if self._look_sig() != sig:
+            self._after_canvas_change()
+            w, h = self.project.canvas()
+            self._on_status(f"已重做到画布 {w}×{h} · 按空格重渲")
 
     def _paste_attrs_ui(self):
         """粘贴属性：压完命令后刷右栏，HSL / 调色卡要立刻显示新值"""
