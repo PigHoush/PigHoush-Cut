@@ -59,11 +59,17 @@ def _exe(name: str) -> str:
 
 
 def tool_candidates(name: str):
-    """按优先级产出候选路径：环境变量 → 工程内 runtime\ffmpeg\bin → PATH → 常见安装位。"""
-    from .roots import ROOT          # 局部 import：避免模块级循环
+    """按优先级产出候选路径：环境变量/config.json → 工程内 runtime\ffmpeg\bin → PATH → 常见安装位。"""
+    from .config import load as _load_cfg   # 局部 import：避免模块级循环
+    from .roots import ROOT
 
     exe = _exe(name)
     env = (os.environ.get("PIGCUT_FFMPEG") or "").strip().strip('"')
+    if not env:
+        try:
+            env = str(_load_cfg().get("ffmpeg") or "").strip().strip('"')
+        except Exception:                   # noqa: BLE001 —— 配置读不出来就走默认链
+            env = ""
     if env:
         p = Path(env)
         if p.is_dir():

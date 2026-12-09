@@ -1,0 +1,86 @@
+"""工程配置：`<ROOT>\\config.json`。
+
+规矩（与 PigHoush 其它工具一致）：**能改的东西只写在 config.json**，bat 不硬编码；
+环境变量优先级更高，方便脚本/构建临时覆盖。字段少而实，没实现的字段不放进来。
+
+现有字段：
+- `ffmpeg`            ffmpeg 安装目录或 exe 路径（留空 = 用工程内 runtime\\ffmpeg\\bin）
+- `gui_smoke`         `--gui-smoke` 不带参数时的截图落点（默认 runtime\\cache\\gui-smoke.png）
+- `selftest_out`      `--selftest` 的报告落点（默认 runtime\\cache\\selftest.txt）
+- `log_dir`           构建/诊断日志目录（默认 runtime\\cache）
+"""
+from __future__ import annotations
+
+import json
+import os
+from functools import lru_cache
+from pathlib import Path
+
+DEFAULTS = {
+    "version": 1,
+    "ffmpeg": "",
+    "gui_smoke": "runtime\\cache\\gui-smoke.png",
+    "selftest_out": "runtime\\cache\\selftest.txt",
+    "log_dir": "runtime\\cache",
+}
+
+ENV_MAP = {
+    "PIGCUT_FFMPEG": "ffmpeg",
+    "PIGCUT_GUI_SMOKE_OUT": "gui_smoke",
+    "PIGCUT_SELFTEST_OUT": "selftest_out",
+    "PIGCUT_LOG_DIR": "log_dir",
+}
+
+
+@lru_cache(maxsize=1)
+def _file_values() -> dict:
+    """只读一次文件；文件不存在/坏了就退回默认值。"""
+    from .roots import ROOT
+
+    p = ROOT / "config.json"
+    data = {}
+    try:
+        raw = json.loads(p.read_text(encoding="utf-8"))
+        if isinstance(raw, dict):
+            data = raw
+    except Exception:          # noqa: BLE001 —— 配置坏了不该让程序起不来
+        data = {}
+    return data
+
+
+def load() -> dict:
+    from .roots import ROOT
+
+    data = dict(DEFAULTS)
+    data.update(_file_values())
+    for env_key, field in ENV_MAP.items():
+        raw = (os.environ.get(env_key) or "").strip()
+        if raw:
+            data[field] = raw
+    data["_root"] = ROOT
+    return data
+
+
+def reload() -> None:
+    _file_values.cache_clear()
+
+
+def resolve(value: str) -> Path:
+    """把配置里的相对路径按工程根解析；空值返回空 Path。"""
+    from .roots import ROOT
+
+    v = (value or "").strip().strip('"')
+    if not v:
+        return Path()
+    p = Path(v)
+    return p if p.is_absolute() else ROOT / p
+
+
+def path(field: str) -> Path:
+    return resolve(str(load().get(field) or ""))
+
+
+def config_path() -> Path:
+    from .roots import ROOT
+
+    return ROOT / "config.json"
