@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import math
+from pathlib import Path
 
 from PySide6.QtCore import (QByteArray, QMimeData, QPoint, QPointF, QRect, QSettings, QSize,
                             Qt, Signal)
@@ -148,6 +149,19 @@ class MediaCard(QFrame):
                                          Qt.SmoothTransformation)
 
     # ---- 拖到时间轴 ----
+    def set_thumb(self, path) -> bool:
+        """v0.8.10：后台线程出好缩略图后回填。缩略图没到位时卡片先占位。"""
+        if not path:
+            return False
+        pix = QPixmap(str(path))
+        if pix.isNull():
+            return False
+        self.item.thumb = Path(str(path))
+        self._pix = pix.scaled(CARD_W * 2, THUMB_H * 2, Qt.KeepAspectRatioByExpanding,
+                               Qt.SmoothTransformation)
+        self.update()
+        return True
+
     def _refresh_tip(self):
         it = self.item
         extra = []

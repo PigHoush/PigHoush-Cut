@@ -521,6 +521,48 @@ class _StillWorker(QObject):
             pass
 
 
+class _ThumbWorker(QObject):
+    """v0.8.10：导入后逐张出缩略图的后台线程。
+
+    以前 `probe.to_item()` 在主线程里把 ffprobe + ffmpeg 抽图一起做完（实测
+    1920×1080 一条 619 ms），导十来个素材界面就卡住一屏。现在主线程只做
+    ffprobe（约 92 ms），缩略图交给这里逐张补，出好一张回一张。
+    daemon 线程：退出时不拖住进程（QThread 在 isRunning 时析构会 abort）。
+    """
+    ready = Signal(int, str)        # item.id, 缩略图路径（失败为空）
+    done = Signal()
+
+    def __init__(self, items, parent=None):
+        super().__init__(parent)
+        self._items = list(items)
+        self._stop = False
+
+    def stop(self):
+        self._stop = True
+
+    def start(self):
+        threading.Thread(target=self._run, name="pigcut-thumb", daemon=True).start()
+
+    def _run(self):
+        for it in self._items:
+            if self._stop:
+                break
+            if not getattr(it, "src", ""):
+                continue
+            try:
+                path = str(probe.make_thumb(it.src))
+            except Exception:              # noqa: BLE001 —— 一张失败不影响其余
+                path = ""
+            try:
+                self.ready.emit(int(it.id), path)
+            except Exception:              # noqa: BLE001
+                continue
+        try:
+            self.done.emit()
+        except Exception:                  # noqa: BLE001
+            pass
+
+
 class _TtsWorker(QThread):
     """文本朗读：系统语音合成要起子进程，放后台避免点按钮时界面僵住"""
     done = Signal(str)
@@ -1267,7 +1309,7 @@ class MainWindow(QMainWindow):
 
     # ---------- 素材库回调 ----------
     def _import_media(self, paths=None) -> int:
-        """真实导入：ffprobe 读时长/尺寸，ffmpeg 出缩略图；坏文件跳过并记账"""
+        """真实导入：ffprobe 读时长/尺寸（缩略图丢后台线程补，见 _gen_thumbs_async）"""
         if paths is None:
             paths, _ = QFileDialog.getOpenFileNames(
                 self, "导入媒体", str(Path.home()),
@@ -1277,13 +1319,15 @@ class MainWindow(QMainWindow):
             return 0
         base = max((it.id for it in self.media_lib.items), default=0)
         items, errs = [], []
+        # v0.8.10：只探测、不出图（92 ms/个），界面立刻有卡片；缩略图后台逐张换
         for p in paths:
             pp = Path(p)
             try:
                 if pp.is_dir():
-                    items += probe.scan_folder(pp, base + len(items) + 1, recursion=True)
+                    items += probe.scan_folder(pp, base + len(items) + 1, recursion=True,
+                                              want_thumb=False)
                 else:
-                    items.append(probe.to_item(pp, base + len(items) + 1))
+                    items.append(probe.to_item(pp, base + len(items) + 1, want_thumb=False))
             except ValueError as e:
                 errs.append(str(e))
         self.last_import_errors = errs
@@ -1295,11 +1339,47 @@ class MainWindow(QMainWindow):
             self._on_media_count(len(self.media_lib._cards))
             self._on_status(f"导入 {len(items)} 个素材"
                             + (f" · {len(errs)} 个跳过" if errs else ""))
+            self._gen_thumbs_async(items)
         elif errs:
             self._on_status(f"导入失败 · {errs[0]}")
         if errs:
             QMessageBox.warning(self, "部分素材没导入", "\n".join(errs[:6]))
         return len(items)
+
+    def _gen_thumbs_async(self, items):
+        """后台逐张出缩略图；好一张回填一张，卡片先显示占位。"""
+        # 上一批还没跑完就先停掉，避免多线程同时 ffmpeg 抢磁盘
+        old = getattr(self, "_thumb_worker", None)
+        if old is not None:
+            try:
+                old.stop()
+            except Exception:                  # noqa: BLE001
+                pass
+        w = _ThumbWorker(items, self)
+        w.ready.connect(self._on_thumb_ready)
+        w.done.connect(self._on_thumbs_done)
+        self._thumb_worker = w
+        self._thumb_total = len(items)
+        self._thumb_back = len(items)
+        w.start()
+
+    def _on_thumb_ready(self, item_id: int, path: str):
+        self._thumb_back = max(0, getattr(self, "_thumb_back", 0) - 1)
+        if not path:
+            return
+        it = next((x for x in self.media_lib.items if int(x.id) == int(item_id)), None)
+        if it is None:
+            return
+        card = next((c for c in self.media_lib._cards if c.item is it), None)
+        if card is not None:
+            card.set_thumb(path)
+        else:
+            it.thumb = Path(path)          # 被筛选藏起来的卡：等 rebuild 时自然生效
+
+    def _on_thumbs_done(self):
+        n = getattr(self, "_thumb_total", 0)
+        if n:
+            self._on_status(f"{n} 个素材缩略图已就绪")
 
     def dragEnterEvent(self, e):
         if e.mimeData().hasUrls():
@@ -6557,6 +6637,12 @@ class MainWindow(QMainWindow):
             pass
         self._closing = True                # v0.7.96：关窗路上不再起新的静帧渲染
         try:
+            tw = getattr(self, "_thumb_worker", None)
+            if tw is not None:
+                tw.stop()                   # v0.8.10：别再抽新缩略图
+        except Exception:
+            pass
+        try:
             w = getattr(self, "_still_worker", None)
             if w is not None and w.isRunning():
                 # 静帧渲染借的是 comp，必须赶在 comp.stop() 之前收手：
@@ -6755,7 +6841,7 @@ class MainWindow(QMainWindow):
             return
         dur = 0
         try:
-            item = probe.to_item(Path(path), 1)   # 与导入同一套探测，拿时长
+            item = probe.to_item(Path(path), 1, want_thumb=False)   # 只要时长，不必抽图
             dur = int(getattr(item, "dur", 0) or 0)
         except Exception:                         # noqa: BLE001
             dur = 0
