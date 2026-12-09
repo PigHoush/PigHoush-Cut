@@ -2,6 +2,27 @@
 
 按版本倒序。每条都带实测数字，不做「已优化」这类空话。
 
+### v0.8.16 · 缓存清理不再误删自检/截图/清理报告（2026-12-10）
+
+一键清理会把自己的"体检报告"删掉 —— `--clean-cache --dry-run` 的「未归类」列表里躺着
+`selftest.txt`、`gui-smoke.png`、`gui-smoke.log`、`cache-clean.log` 四个文件。这些是 v0.8.12
+把自检和抓图收进 `runtime\cache` 之后产生的，`MISC_KEEP` 当时只认 `legacy` 一种，于是它们被当成
+测试残留：点一次清理，报告没了，下次连"上次清理删了什么"都查不到。
+
+改法只有一行 —— `MISC_KEEP` 从 `{"legacy"}` 扩到 5 项，把四个诊断产物按文件名认领：
+
+- `selftest.txt`、`gui-smoke.png`、`gui-smoke.log`、`cache-clean.log`
+
+`MISC_KEEP` 是 `_claimed_names()` 的排除表，认领之后它们既不算「未归类」，也不会被
+`purge` 带走；`legacy` 目录仍按目录认领。
+
+实测 `--clean-cache --dry-run`：未归类从 **16 个 / 16.0 MB → 12 个 / 15.9 MB**，剩下的是真正
+的测试残留（`_` 开头的临时目录与片）。`tools\_smoke_cache_keep.py` **14/14 PASS**：四个名字都不在
+`misc` 列表里、清理报告不提它们、`misc` 待删条目数 == 扫描列表长度、清完后四个文件仍在磁盘
+（605 B / 73,803 B / 186 B / 712 B 原件未动）。
+
+顺带：`启动 PigHoush Cut.bat` 末尾的 `pause` 去掉（106 → 104 B）。
+
 ### v0.8.15 · 撤销栈深度进 config.json（2026-12-09）
 
 `UndoStack(depth=200)` 写死在 `app\model\commands.py`，两个创建点（`MainWindow.load_project`、

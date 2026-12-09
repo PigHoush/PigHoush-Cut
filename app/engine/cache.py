@@ -53,8 +53,17 @@ KINDS = {
 
 MISC_KEY = "misc"
 MISC_LABEL = "未归类（测试/诊断产物）"
-# 这些顶层项永远不碰：legacy 是搬过来的历史残留证据
-MISC_KEEP = {"legacy"}
+# 这些顶层项永远不碰：legacy 是搬过来的历史残留证据。
+# v0.8.16 还加了三个"诊断产物"：它们是 --selftest / --gui-smoke / --clean-cache 自己写的报告，
+# 固定文件名、每次覆盖，不会累积；但 misc 的天数策略是 0，一键清理会把刚生成的报告顺手删掉，
+# 用户回头想看时已经没了（实测 16 个 misc 条目里就有这 4 个）。
+MISC_KEEP = {
+    "legacy",
+    "selftest.txt",      # --selftest 报告
+    "gui-smoke.png",     # --gui-smoke 截图
+    "gui-smoke.log",     # --gui-smoke 日志
+    "cache-clean.log",   # --clean-cache 报告
+}
 
 # 默认保留天数（清理时按类取；0 = 直接清空该类）
 POLICY_DAYS = {
