@@ -97,12 +97,12 @@ pwsh -NoProfile -File tools\build_installer.ps1             # 复用已有冻结
 pwsh -NoProfile -File tools\build_installer.ps1 -NoModels   # 不带核心模型，setup 体积小一半
 ```
 
-产物 `runtime\build_installer\out\PigHoushCut-<版本>-win64-setup.exe`（v0.8.3 实测 747.9 MB）。默认勾选「核心 AI 模型」（约 486 MB），装完 `--selftest` 就是 `合计 8 项，缺 0 项`；medium 模型仍按 [MODELS.md](MODELS.md) 单独放进 `runtime\models\whisper\medium`。
+产物 `runtime\build_installer\out\PigHoushCut-<版本>-win64-setup.exe`（v0.8.8 实测 784.2 MB / 747.9 MiB）。默认勾选「核心 AI 模型」（约 486 MB），装完 `--selftest` 就是 `合计 8 项，缺 0 项`；medium 模型仍按 [MODELS.md](MODELS.md) 单独放进 `runtime\models\whisper\medium`。
 
 静默装 / 静默卸（也用来做发布前验收）：
 
 ```powershell
-.\PigHoushCut-0.8.3-win64-setup.exe /VERYSILENT /DIR="D:\Apps\PigHoush Cut"
+.\PigHoushCut-0.8.8-win64-setup.exe /VERYSILENT /DIR="D:\Apps\PigHoush Cut"
 & "D:\Apps\PigHoush Cut\unins000.exe" /VERYSILENT
 ```
 
@@ -230,7 +230,7 @@ qss 是生成物：`assets/theme_dark.qss` / `theme_light.qss` 由 `tools/make_t
 
 完整的版本记录见 [CHANGELOG.md](CHANGELOG.md)。
 
-**最新：v0.8.3** · 美颜多脸。以前只处理面积最大的那张脸，双人同框只糊一个人；现在每帧取全部可用脸、跨帧归并成轨迹，最多 3 张主要人脸各裁各叠（明显更小的路人按 35% 面积阈值排除），仍是同一条滤镜链。`tools\_smoke_v083_multiface.py` **18/18 PASS**，真渲左脸 60.82 / 右脸 60.83、椭圆外背景 3.00，证据图 [docs/v0830.png](docs/v0830.png)。 前序：v0.8.2 · 泛光不再静默失效。真 bloom 需要多路 split→screen，蒙版 / 钢笔 / 文字蒙版 / V2 缩放 / 调整层这些链吃不下去；此前是把泛光从链里直接删掉，用户点了没反应也没提示。现在退回「光晕」近似（`gblur σ=11` + 提亮降对比），检查器「特效叠加」卡下写一行降级原因（`bloom_degrade_reason` 引擎与 UI 共用）。新增 `tools\_smoke_v082_bloom.py`，**24/24 PASS**；真渲平均亮度 正常泛光 151.4 vs 无特效 126.0。 同日第二项：**素材库空文件夹落盘** —— 空分组建完即写 QSettings（`medialib/extra_folders`），重启 / 换工程都还在；`tools\_smoke_v082_folders.py` 5/5 PASS。 免安装包 `PigHoushCut-0.8.2-win64.zip` 411.8 MB 已出，干净解压 + core 模型包后自检 8 项缺 0 项。
+**最新：v0.8.8** · 调色链路重做 + 滑杆手感重标定。四张 33³ LUT 合并成一张 65³（一条 look 从 11 步降到 2 步、8bit 量化 4 次降到 1 次）；白平衡按 CIE 黑体 + Bradford 色适应、曝光改乘性 EV，在线性域算，顺序对齐 Resolve 的 Balance → Contrast → Colour → Look；关键帧按段各烘一张表，与静态同一套语义。手感上色温改 mired 线性（±85 mired，暖冷等量，旧口径冷侧只有暖侧 1/3）、色调两向等重、曝光细调指数 1.5→1.15。11 组回归全绿，安装器 / 免安装包均为 0.8.8。 前序：v0.8.7 · 文件菜单加「关于」（版本 / Python·Qt / 缓存目录）+ `--version`；v0.8.3 · 美颜多脸（`tools\_smoke_v083_multiface.py` 18/18 PASS，真渲左脸 60.82 / 右脸 60.83，证据图 [docs/v0830.png](docs/v0830.png)）；v0.8.2 · 泛光不再静默失效（退回 `gblur σ=11` + 提亮降对比，并写明降级原因，24/24 PASS）与素材库空文件夹落盘。
 
 **前序：v0.8.1** · 模型分包落地。`tools\build_models.ps1` 出 `PigHoushCut-models-core-<版本>.zip`（485.6 MB：人脸检测 + 人声分离 + 字幕 small）与 `-medium-<版本>.zip`（1348.1 MB），各带 SHA256；包根即 `runtime\models\`，解压到 exe 同级即可。实测：core 解压 4 s，自检 **8 项缺 0 项、exit=0**（含主包自带的 FFmpeg/libmpv）。装法、校验、重建见 [MODELS.md](MODELS.md)。
 
