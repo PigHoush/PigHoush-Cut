@@ -231,10 +231,15 @@ def make_thumb(src: str | Path, dst: Path | None = None, at: float | None = None
     return dst
 
 
-def to_item(path: str | Path, idx: int, tag: str = "") -> MediaItem:
-    """一个文件 → 素材卡片数据（探测 + 缩略图，任一失败都抛 ValueError）"""
+def to_item(path: str | Path, idx: int, tag: str = "",
+            want_thumb: bool = True) -> MediaItem:
+    """一个文件 → 素材卡片数据（探测 + 缩略图，任一失败都抛 ValueError）
+
+    v0.8.10：`want_thumb=False` 只探测、不出缩略图（92 ms/个），卡片先用占位图，
+    缩略图交给后台线程补（见 main_window._gen_thumbs_async）。
+    """
     info = probe(path)
-    thumb = make_thumb(info.path)
+    thumb = make_thumb(info.path) if want_thumb else None
     return MediaItem(id=idx, name=info.name, kind=info.kind, dur=info.dur,
                      thumb=thumb, tag=tag or _tag_of(info), src=str(info.path),
                      has_audio=bool(info.has_audio))
@@ -308,7 +313,8 @@ def make_wave(src: str | Path, buckets: int = WAVE_BUCKETS,
     return peaks
 
 
-def scan_folder(folder: str | Path, start_id: int = 1, recursion: bool = False) -> list[MediaItem]:
+def scan_folder(folder: str | Path, start_id: int = 1, recursion: bool = False,
+                want_thumb: bool = True) -> list[MediaItem]:
     """扫一个目录里的素材（默认不递归）。坏文件跳过，不整批失败。"""
     d = Path(folder)
     if not d.is_dir():
@@ -319,7 +325,7 @@ def scan_folder(folder: str | Path, start_id: int = 1, recursion: bool = False) 
     idx = start_id
     for f in files:
         try:
-            items.append(to_item(f, idx))
+            items.append(to_item(f, idx, want_thumb=want_thumb))
         except ValueError:
             continue
         idx += 1
