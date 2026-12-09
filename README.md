@@ -9,8 +9,6 @@
 ![platform](https://img.shields.io/badge/platform-Windows%2010%2F11%20x64-0078D6)
 ![runtime](https://img.shields.io/badge/runtime-bundled%20Python%203.13%20%2B%20FFmpeg%209.0.2-2ea44f)
 
-> 前三枚随仓库状态自动更新（版本、许可证、最近提交）；后两枚是固定说明：只发 Windows 10/11 x64 免安装包，包内自带 Python 3.13 与 FFmpeg 9.0.2，不用另装环境。第三方组件许可见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
-
 ---
 
 ## 目录结构
