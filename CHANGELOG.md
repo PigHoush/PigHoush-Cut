@@ -12,6 +12,8 @@
 
 - 第二项（同日）：**素材库空文件夹落盘**。v0.7.88 建的空分组只活在 `MediaLibrary.extra_folders` 这个内存 set 里，关软件 / 换工程就消失（用户建了文件夹、重启后发现没了）。现在 `add_folder()` 建完即写 QSettings（键 `medialib/extra_folders`，存 JSON 数组，写失败不拦住建文件夹），启动时 `load_extra_folders()` 读回并清洗，空文件夹跨工程 / 跨重启都在。`tools\_smoke_v082_folders.py` **5/5 PASS**（干净起点 / 建完立刻可见 / 新实例仍在 / 空白名不落盘 / 追加不丢旧）。
 
+- 出包：`PigHoushCut-0.8.2-win64.zip`（**411.8 MB**，SHA256 `aae5e4091a62647d60943a9b59c995b8b037359e07bf9291c9b463934f161446`）。干净解压 6 s，叠 v0.8.1 core 模型包共 10 s → `--selftest` **8 项缺 0 项、exit=0**；把 PATH 里的 ffmpeg 剔掉再跑一遍仍是 8/8（确认走的是包内 `runtimefmpegin`，不是本机路径）；`--gui-smoke gs_v082.png` exit=0、抓图 **73,803 B**。模型包内容未变，沿用 v0.8.1 的两个 zip。
+
 **已知边界**：字幕层（T1）走 ASS 烧字，本来就不进滤镜链，特效卡对它一直是隐藏的，不在本次范围。
 
 ### v0.8.1 · 模型分包 + 首装说明（2026-12-08）
