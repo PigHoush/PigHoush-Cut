@@ -25,9 +25,9 @@ PROFILES = {
 # 硬件编码器是否可用（导入期探一次，别让用户等到导出才报错）
 def nvenc_available() -> bool:
     try:
-        import subprocess
-        out = subprocess.run(["ffmpeg", "-hide_banner", "-encoders"],
-                             capture_output=True, text=True, timeout=20).stdout
+        from ..proc import run as _run
+        out = _run(["ffmpeg", "-hide_banner", "-encoders"],
+                   capture_output=True, text=True, timeout=20).stdout
         return "h264_nvenc" in out
     except Exception:          # noqa: BLE001
         return False

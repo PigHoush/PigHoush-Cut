@@ -60,7 +60,7 @@ from ..engine import sound_lib as sound_lib_mod
 from ..engine import scopes as scopes_mod
 from ..engine import tts as tts_mod
 from ..engine.compound import RenderWorker, build_spec as build_compound_spec
-from ..engine.compositor import Compositor
+from ..engine.compositor import Compositor, plain_preview_src
 from ..engine.matte import MatteWorker
 from ..engine.stab import StabWorker, PRESETS as STAB_PRESETS_MAP, clean_region
 from ..engine.reframe import ReframeWorker, detect_subject
@@ -1385,12 +1385,19 @@ class MainWindow(QMainWindow):
                 target = self.view._drop_target_for_item(items[0], view_pos)
                 if target and target.get("valid"):
                     offset = 0
+                    base = None
                     for item in items:
                         t = self.view._drop_target_for_item(item, view_pos)
                         tag = t["track"].tag if t and t.get("valid") else None
-                        self.view.insert_media(item, at=int(target["frame"]) + offset,
-                                               track_tag=tag)
-                        offset += max(6, int(item.dur))
+                        c = self.view.insert_media(item, at=int(target["frame"]) + offset,
+                                                   track_tag=tag)
+                        if c is None:
+                            continue
+                        # v0.8.9：空时间线里第一段会被靠左压到 0，后续段要跟着
+                        # 它的真实起点排，否则第二段起又跳回鼠标落点、中间留缝
+                        if base is None:
+                            base = int(c.start)
+                        offset = (int(c.start) - base) + max(6, int(item.dur))
             if hasattr(self, "view"):
                 self.view.clear_drop_preview()
             self._stop_ext_drag()
@@ -5157,6 +5164,16 @@ class MainWindow(QMainWindow):
 
     def _ensure_composite(self, then):
         """有缓存直接回调，否则后台 ffmpeg 渲染完再回调"""
+        if not self._comp_busy:
+            fast = plain_preview_src(self.project)
+            if fast is not None:
+                # 单段无效果：不烘合成了，直接播原片（和成片画面一致）
+                self._comp_stats = None
+                self._comp_direct = True
+                self._on_status("预览直接播素材 · 单段无效果，不用等合成")
+                then(str(fast))
+                return
+        self._comp_direct = False
         if self._comp_busy:
             self._comp_then = then
             return
@@ -5196,7 +5213,10 @@ class MainWindow(QMainWindow):
         st = getattr(self, "_comp_stats", None)
         if st and st[1] > 1:
             note = f" · 本次渲染 {st[1] - st[0]}/{st[1]} 段"
-        self._on_status(f"合成预览播放 · 从 {fmt_tc(self.view.playhead)} 起{note}")
+        if getattr(self, "_comp_direct", False):
+            self._on_status(f"预览 · 从 {fmt_tc(self.view.playhead)} 起{note}")
+        else:
+            self._on_status(f"合成预览播放 · 从 {fmt_tc(self.view.playhead)} 起{note}")
 
     def toggle_composite_play(self):
         """供冒烟/外部调用：开始整条时间轴预览"""
@@ -6156,7 +6176,11 @@ class MainWindow(QMainWindow):
         playing = bool(p is not None and p.ready and not p.paused)
         if playing and self._pmode in ("timeline", "clip"):
             self.stage.player.toggle_play()      # 暂停
-            self._request_drag_still(force=True)  # 停在当前帧，贴一张合成静帧
+            if self._pmode != "timeline":
+                # 单片模式 mpv 那是原素材，暂停要贴一张合成静帧才对得上观感。
+                # 时间轴模式播的就是合成代理片，mpv 停在当前帧本身就是成片画面，
+                # v0.8.9：不再起 ffmpeg 重渲一帧 —— 那会让每次暂停都卡 0.4 s 并闪一个黑窗。
+                self._request_drag_still(force=True)
             return
         self._clear_drag_still()                 # 起播：静帧会盖住 mpv
         if self._pmode == "timeline" and self.stage._loaded:

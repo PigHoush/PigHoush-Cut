@@ -13,12 +13,12 @@ from __future__ import annotations
 import hashlib
 import json
 import shutil
-import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 
 from ..model.media import MediaItem
 from ..model.project import FPS
+from ..proc import run as _run      # 无控制台黑窗（打包后是 GUI 父进程）
 from ..roots import ROOT  # noqa: E402  —— 打包后根目录由 exe 位置决定
 
 THUMB_CACHE = ROOT / "runtime" / "cache" / "thumbs"
@@ -96,8 +96,8 @@ def probe(path: str | Path, fps: int = FPS) -> MediaInfo:
 def _ffprobe(p: Path) -> dict:
     cmd = [_tool("ffprobe"), "-v", "error", "-print_format", "json",
            "-show_format", "-show_streams", str(p)]
-    r = subprocess.run(cmd, capture_output=True, text=True,
-                       encoding="utf-8", errors="replace")
+    r = _run(cmd, capture_output=True, text=True,
+             encoding="utf-8", errors="replace")
     if r.returncode != 0:
         msg = (r.stderr or "").strip().splitlines()
         raise ValueError(f"ffprobe 读不了 {p.name}：{msg[-1] if msg else '未知错误'}")
@@ -223,8 +223,8 @@ def make_thumb(src: str | Path, dst: Path | None = None, at: float | None = None
             cmd += ["-ss", f"{at:.3f}"]
         cmd += ["-i", str(p), "-frames:v", "1",
                 "-vf", f"scale={w}:-2", str(dst)]
-    r = subprocess.run(cmd, capture_output=True, text=True,
-                       encoding="utf-8", errors="replace")
+    r = _run(cmd, capture_output=True, text=True,
+             encoding="utf-8", errors="replace")
     if r.returncode != 0 or not dst.exists():
         msg = (r.stderr or "").strip().splitlines()
         raise ValueError(f"抽缩略图失败 {p.name}：{msg[-1] if msg else '未知错误'}")
@@ -279,7 +279,7 @@ def make_wave(src: str | Path, buckets: int = WAVE_BUCKETS,
         except (OSError, ValueError, TypeError):
             pass                                    # 缓存坏了就重算
     dst.parent.mkdir(parents=True, exist_ok=True)
-    r = subprocess.run(
+    r = _run(
         [_tool("ffmpeg"), "-v", "error", "-i", str(p), "-vn", "-sn",
          "-ac", "1", "-ar", str(WAVE_RATE), "-f", "s16le", "pipe:1"],
         capture_output=True)

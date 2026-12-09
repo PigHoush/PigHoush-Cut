@@ -25,6 +25,7 @@ from difflib import SequenceMatcher
 from pathlib import Path
 
 from PySide6.QtCore import QObject, Signal
+from ..proc import run as _run      # 无控制台黑窗
 from ..roots import ROOT  # noqa: E402  —— 打包后根目录由 exe 位置决定
 
 MODEL_ROOT = ROOT / "runtime" / "models" / "whisper"
@@ -176,7 +177,7 @@ def mix_audio(project, out: Path, fps: int = 25, report=None) -> Path | None:
             "-ac", "1", "-ar", str(SR), "-c:a", "pcm_s16le", str(out)]
     if report:
         report(6, "混出整条音轨…")
-    r = subprocess.run(cmd, capture_output=True, text=True)
+    r = _run(cmd, capture_output=True, text=True)
     if r.returncode != 0 or not out.exists() or out.stat().st_size < 1024:
         raise RuntimeError(f"混音失败：{(r.stderr or '').strip()[-500:]}")
     return out
@@ -379,7 +380,7 @@ def segments_to_clips(segs: list[dict], fps: int = 25, track: str = "caption",
 def detect_silence(wav: Path, noise_db: int = -32, min_s: float = 0.35) -> list[tuple]:
     cmd = [ff(), "-v", "info", "-i", str(wav), "-af",
            f"silencedetect=noise={noise_db}dB:d={min_s}", "-f", "null", "-"]
-    r = subprocess.run(cmd, capture_output=True, text=True)
+    r = _run(cmd, capture_output=True, text=True)
     err = r.stderr or ""
     starts = [float(x) for x in re.findall(r"silence_start:\s*([-\d.]+)", err)]
     ends = [float(x) for x in re.findall(r"silence_end:\s*([-\d.]+)", err)]
@@ -604,7 +605,7 @@ def detect_scenes(project, fps: int = 25, threshold: float = 0.3,
                "-i", str(c.src), "-vf",
                f"select=gt(scene\\,{threshold}),showinfo", "-an", "-f", "null", "-"]
         try:
-            r = subprocess.run(cmd, capture_output=True, text=True, timeout=300)
+            r = _run(cmd, capture_output=True, text=True, timeout=300)
         except subprocess.TimeoutExpired:
             continue
         for t in re.findall(r"pts_time:[0-9.]+", r.stderr or ""):
