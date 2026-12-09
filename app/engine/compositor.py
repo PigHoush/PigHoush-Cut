@@ -60,7 +60,7 @@ def _set_project_fps(project) -> int:
 
 # 缓存键必须含引擎版本：滤镜链改了但模型字段没变时，若签名不含版本，
 # 会直接命中旧代理片 —— 实测加黑场转场后预览仍是旧的双段叠化画面。
-ENGINE_TAG = "v0.8.1"  # v0.7.111 关窗不再被“未保存修改”模态框挂死（脚本/跑批走 PIGCUT_NO_CONFIRM，画面不变，仍按惯例升版）；v0.7.110 时间轴分割改成一条撤销（画面不变，仍按惯例升版）；v0.7.109 特效加泛光（真 bloom，split→screen）；v0.7.108 转场加故障抖动 / 缩放·轻推 / 缩放·冲击，特效加扫描线 / 光晕；v0.7.107 转场加圆形扩散 / 中心展开 / 斜擦×2，特效加颗粒 / 色差 / 马赛克 / 旧胶片；v0.7.106 播放器轮询播放 33ms/暂停 150ms（画面不变，仍按惯例升版）；v0.7.105 调色后接 gradfun 去 8bit 台阶；v0.7.104 美颜追脸扩到变速/裁剪/翻转
+ENGINE_TAG = "v0.8.2"  # v0.8.2 泛光在蒙版/缩放/调整层链上不再静默丢弃，退回光晕近似并由 UI 提示；v0.7.111 关窗不再被“未保存修改”模态框挂死（脚本/跑批走 PIGCUT_NO_CONFIRM，画面不变，仍按惯例升版）；v0.7.110 时间轴分割改成一条撤销（画面不变，仍按惯例升版）；v0.7.109 特效加泛光（真 bloom，split→screen）；v0.7.108 转场加故障抖动 / 缩放·轻推 / 缩放·冲击，特效加扫描线 / 光晕；v0.7.107 转场加圆形扩散 / 中心展开 / 斜擦×2，特效加颗粒 / 色差 / 马赛克 / 旧胶片；v0.7.106 播放器轮询播放 33ms/暂停 150ms（画面不变，仍按惯例升版）；v0.7.105 调色后接 gradfun 去 8bit 台阶；v0.7.104 美颜追脸扩到变速/裁剪/翻转
 
 
 def _sigjson(obj) -> str:
@@ -305,6 +305,30 @@ def _kf_range(clip, prop: str, default: float) -> tuple[float, float]:
         d = max(0.02, float(default or 1.0))
         return d, d
     return max(0.02, min(vals)), max(0.02, max(vals))
+
+
+def bloom_degrade_reason(clip) -> str:
+    """泛光（真 bloom）只能吃「单 pad 线性链」，这些情况会降级为光晕近似。
+
+    真 bloom 要把同一路 split 成「原图 / 模糊提亮」两支再 screen 叠回（多 pad），
+    蒙版 / 钢笔 / 文字蒙版分支本身已经在 split / alphamerge，V2 缩放分支也在 split
+    zoompan，再塞一条多 pad 链会把 filtergraph 拆成非法图；调整层作用在整条已合成流
+    上，更是纯线性链。v0.8.2 起这些情况不再静默丢掉泛光，改为退回 softglow 光晕近似，
+    并由这里返回原因给 UI 显示提示；空串表示可以走真 bloom，不必降级。
+    """
+    if str(getattr(clip, "track", "")) == ADJUST_KIND:
+        return "调整层"
+    if getattr(clip, "mask", None):
+        return "蒙版"
+    if str(getattr(clip, "track", "")) != "V1":
+        lo, hi = _kf_range(clip, "scale", getattr(clip, "scale", 1.0))
+        if (hi - lo) > 1e-4:
+            return "缩放关键帧"
+    return ""
+
+
+# 泛光降级用的近似链：与「光晕」特效同一条，扩散 + 提亮降对比
+BLOOM_FALLBACK = FX_CHAINS["softglow"]
 
 
 def _kf_expr(clip, prop: str, var: str) -> str:
@@ -2186,7 +2210,10 @@ class Compositor(QObject):
                 _bloom_ok = (layer in ("video", "overlay") and not mask
                              and not poly_png and not poly_seq and not v2_zoom)
                 if "__PIGBLOOM__" in steps and not _bloom_ok:
-                    steps = [s for s in steps if s != "__PIGBLOOM__"]
+                    # v0.8.2：不再静默丢弃（用户以为加了泛光，其实什么都没发生），
+                    # 退回 softglow 光晕近似，原因由 bloom_degrade_reason() 给 UI 提示。
+                    steps = [BLOOM_FALLBACK if s == "__PIGBLOOM__" else s
+                             for s in steps]
                 if poly_seq and len(poly_seq) > 1:
                     # 动画蒙版：每段一个静态输入，concat 成一条灰度流再 alphamerge
                     _mks = []
@@ -2449,9 +2476,10 @@ class Compositor(QObject):
             steps = _grade_steps(c, self.root, c.start) + _lut_steps(c)
             for code in c.fx_items():
                 if code in FX_CHAINS:
-                    # v0.7.109 泛光要 split→screen，两路上还要按时间门控，
-                    # 调整层这条线性链吃不消，这里直接跳过（片段上的泛光照常）
+                    # v0.7.109 泛光要 split→screen，调整层这条线性链吃不消；
+                    # v0.8.2 起不再跳过（等于没加），改串光晕近似，UI 侧显示降级提示。
                     if FX_CHAINS[code] == "__PIGBLOOM__":
+                        steps.append(BLOOM_FALLBACK)
                         continue
                     steps.append(FX_CHAINS[code])
             if not steps:

@@ -56,6 +56,7 @@ tools/_*.txt
 !tools/_smoke_basicedit.py
 !tools/_audit_bloom_1208.py
 !tools/_shot_v07109.py
+!tools/_smoke_v082_bloom.py
 !tools/run_all_checks_timeout.ps1
 !tools/_ai_fixture.ps1
 !tools/_dl_whisper.py
