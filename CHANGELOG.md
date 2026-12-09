@@ -2,6 +2,30 @@
 
 按版本倒序。每条都带实测数字，不做「已优化」这类空话。
 
+### v0.8.12 · 基座 D：参数收进 config.json，产物不许落在根目录（2026-12-09）
+
+D 项收口，也是最后一处。Cut 原来有两种"文件落到不该落的地方"：
+
+- `--gui-smoke` 把紧随其后的参数当截图输出路径，`win.grab().save()` 不认没有扩展名的名字，
+  于是盘根留了 0 字节的 `D:\PigHoush` 和一份 `D:\PigHoush.log`（136 B）；
+- 不带参数时截图日志固定写工程根 `gui-smoke.log`，`--selftest` 固定写工程根 `selftest.txt`。
+
+现在：
+
+- 根目录新增 `config.json`（`ffmpeg` / `gui_smoke` / `selftest_out` / `log_dir` 四个字段，相对路径按工程根解析），
+  新的 `app\config.py` 负责读它——文件缺失或 JSON 写坏一律静默退回默认值，不让配置问题挡住启动；
+  环境变量优先级更高（`PIGCUT_FFMPEG` / `PIGCUT_GUI_SMOKE_OUT` / `PIGCUT_SELFTEST_OUT` / `PIGCUT_LOG_DIR`）。
+- `proc.tool_candidates()` 的候选链变成 `PIGCUT_FFMPEG` → `config.json:ffmpeg` → `runtime\ffmpeg\bin` → PATH → 常见安装位。
+  实测四种情形：留空 → 工程内；指向目录 → 该目录 `ffprobe`；指向 `ffmpeg.exe` → 同目录 `ffprobe`；指向不存在的目录 → 回退工程内。
+- `--selftest` 默认写 `runtime\cache\selftest.txt`（目录不存在会自动建），`PIGCUT_SELFTEST_OUT` 仍然优先，
+  `tools\build_frozen.ps1` 的打包校验不受影响。
+- `--gui-smoke` 不给参数 → `runtime\cache\gui-smoke.png` + `gui-smoke.log`；给了参数但没扩展名 → 自动补 `.png`
+  （盘根那种 0 字节文件的成因就此断掉）。显式传路径时日志仍写 `<路径>.log`，老脚本不用改。
+
+实测：`--gui-smoke` 默认 → 73,803 B 截图 + 186 B 日志，工程根零残留；`--gui-smoke runtime\cache\_exttest`
+→ `_exttest.png` 73,803 B；`--selftest` → `runtime\cache\selftest.txt` 605 B、8 项缺 0 项。
+历史残留（`gui-smoke.log`、盘根两份）已搬进 `runtime\cache\legacy\`，没有删。
+
 ### v0.8.11 · 基座 A：ffmpeg/ffprobe 定位只留一处（2026-12-09）
 
 这一版不讲体验，讲底座。之前 ffmpeg 的查找逻辑在工程里散成 5 份，语义还不一致：

@@ -23,9 +23,10 @@ def main() -> int:
         if out:
             target = Path(out)
         else:
-            from app.roots import ROOT
-            target = ROOT / "selftest.txt"
+            from app.config import path as _cfg_path   # 默认落 runtime\cache，不往工程根丢文件
+            target = _cfg_path("selftest_out")
         try:
+            target.parent.mkdir(parents=True, exist_ok=True)
             target.write_text(report + "\n", encoding="utf-8")
         except Exception:      # noqa: BLE001 —— 写盘失败不该让自检本身崩掉
             pass
@@ -43,11 +44,20 @@ def main() -> int:
 def _gui_smoke() -> int:
     """免安装包验收用：起主窗、抓图、走 closeEvent 收尾。"""
     argv = sys.argv[1:]
-    out = ""
+    given = ""
     if "--gui-smoke" in argv:
         i = argv.index("--gui-smoke")
         if len(argv) > i + 1 and not argv[i + 1].startswith("--"):
-            out = argv[i + 1]
+            given = argv[i + 1]
+    if given and not Path(given).suffix:
+        given += ".png"        # 传了没扩展名的路径（曾发生过 → 盘根留 0 字节 D:\PigHoush）
+    if given:
+        out = given
+        log = Path(out + ".log")
+    else:
+        from app.config import path as _cfg_path   # 不给参数就落运行时目录，别污染工程根
+        out = str(_cfg_path("gui_smoke"))
+        log = _cfg_path("log_dir") / "gui-smoke.log"
     os.environ.setdefault("PIGCUT_NO_CONFIRM", "1")     # 脚本里没人点保存确认
     os.environ.setdefault("PIGCUT_NO_SELFCHECK", "1")
     from PySide6.QtWidgets import QApplication
@@ -78,8 +88,8 @@ def _gui_smoke() -> int:
     lines.append("[gui-smoke] close() 返回")
     report = "\n".join(lines)
     # windowed 打包的 exe 没有 stdout：日志与截图（.log）写在一起，构建脚本读那边
-    log = Path(out + ".log") if out else (ROOT / "gui-smoke.log")
     try:
+        log.parent.mkdir(parents=True, exist_ok=True)
         log.write_text(report + "\n", encoding="utf-8")
     except Exception:      # noqa: BLE001
         pass

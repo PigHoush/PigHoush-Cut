@@ -1,0 +1,7 @@
+{
+  "version": 1,
+  "ffmpeg": "",
+  "gui_smoke": "runtime\\cache\\gui-smoke.png",
+  "selftest_out": "runtime\\cache\\selftest.txt",
+  "log_dir": "runtime\\cache"
+}
