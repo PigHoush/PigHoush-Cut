@@ -26,6 +26,7 @@ from ..engine import stickers as stk
 from ..engine import wordart as wa
 from ..engine import wordanim as wan
 from ..engine import bodywarp as _bw
+from ..engine.compositor import bloom_degrade_reason
 
 LAB_W = 44
 from .palette import P
@@ -1752,7 +1753,13 @@ class Inspector(QWidget):
             self.fx_stack_lab.setText("无叠加特效（主特效在左侧模板设置）")
         else:
             names = " → ".join(FX_NAMES.get(x, x) for x in items)
-            self.fx_stack_lab.setText(f"{len(items)} 层 · {names}")
+            text = f"{len(items)} 层 · {names}"
+            # v0.8.2：泛光在蒙版 / 缩放 / 调整层这些链上只能降级，必须让用户看见
+            reason = bloom_degrade_reason(clip) if "bloom" in items else ""
+            if reason:
+                text += (f"\n⚠ 泛光已降级为光晕近似：当前片段是{reason}，"
+                         f"真泛光要多路 split→screen，这条链跑不了")
+            self.fx_stack_lab.setText(text)
 
     def _kf_ease_changed(self, _idx: int):
         c = self._clip
@@ -2824,6 +2831,8 @@ class Inspector(QWidget):
             self._sync_text_ui(after or {})
         if self._mask_push:
             self._mask_push(c, before, after)
+            # v0.8.2：加/去蒙版会让泛光在「真 bloom / 光晕近似」之间切换，提示要跟着变
+            self._fx_refresh(c)
 
     # ---------- v0.7.51 钢笔（多边形）蒙版 ----------
     def _sync_poly_lab(self, mask: dict | None):
