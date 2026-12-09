@@ -4176,14 +4176,16 @@ class GradePanel(QWidget):
         self.sc_items = [sw, self.sc_view, iw]
         lay.addWidget(Card("示波器", self.sc_items))
 
-        self.r_b = Row("亮度", slider=True, attr="brightness", key=True)
+        # v0.8.5：亮度滑杆改成线性空间的「曝光」（乘性 ±2.5 EV），
+        # 原来的 gamma 滑杆改叫「中间调」，避免两个「曝光」并排。
+        self.r_b = Row("曝光", slider=True, attr="brightness", key=True)
         self.r_c = Row("对比", slider=True, attr="contrast", key=True)
         self.r_s = Row("饱和", slider=True, attr="saturation", key=True)
         self.r_t = Row("色温", slider=True, attr="temp", key=True)
         # v0.7.1：色调 / 锐化 / 曝光，与剪映「调节」页对齐
         self.r_ti = Row("色调", slider=True, attr="tint", key=True)
         self.r_sh = Row("锐化", slider=True, attr="sharp", key=True)
-        self.r_g = Row("曝光", slider=True, attr="gamma", key=True)
+        self.r_g = Row("中间调", slider=True, attr="gamma", key=True)
         # v0.7.41 HSL 三件套：色相 / 饱和 / 明度，与剪映「调节」页下半段对齐
         self.r_hue = Row("色相", slider=True, attr="hue", key=True)
         self.r_hs = Row("彩度", slider=True, attr="hsl_sat", key=True)
@@ -4197,7 +4199,7 @@ class GradePanel(QWidget):
             self._kf_rows[_r.attr] = _r
             _r.on_key = self._kf_toggle
         self.grade_kf_hint = QLabel(
-            "◆ 打点后滑杆改的是当前帧；亮度 / 对比 / 饱和 / 曝光 / 明度逐帧平滑，"
+            "◆ 打点后滑杆改的是当前帧；曝光 / 对比 / 饱和 / 中间调 / 明度逐帧平滑，"
             "色温 / 色调 / 锐化 / 色相 / 彩度按 0.5 秒一档切换")
         self.grade_kf_hint.setObjectName("InspHint")
         self.grade_kf_hint.setWordWrap(True)
