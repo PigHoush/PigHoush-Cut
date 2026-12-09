@@ -210,7 +210,7 @@ qss 是生成物：`assets/theme_dark.qss` / `theme_light.qss` 由 `tools/make_t
 
 完整的版本记录见 [CHANGELOG.md](CHANGELOG.md)。
 
-**最新：v0.8.2** · 泛光不再静默失效。真 bloom 需要多路 split→screen，蒙版 / 钢笔 / 文字蒙版 / V2 缩放 / 调整层这些链吃不下去；此前是把泛光从链里直接删掉，用户点了没反应也没提示。现在退回「光晕」近似（`gblur σ=11` + 提亮降对比），检查器「特效叠加」卡下写一行降级原因（`bloom_degrade_reason` 引擎与 UI 共用）。新增 `tools\_smoke_v082_bloom.py`，**24/24 PASS**；真渲平均亮度 正常泛光 151.4 vs 无特效 126.0。 同日第二项：**素材库空文件夹落盘** —— 空分组建完即写 QSettings（`medialib/extra_folders`），重启 / 换工程都还在；`tools\_smoke_v082_folders.py` 5/5 PASS。 免安装包 `PigHoushCut-0.8.2-win64.zip` 411.8 MB 已出，干净解压 + core 模型包后自检 8 项缺 0 项。
+**最新：v0.8.3** · 美颜多脸。以前只处理面积最大的那张脸，双人同框只糊一个人；现在每帧取全部可用脸、跨帧归并成轨迹，最多 3 张主要人脸各裁各叠（明显更小的路人按 35% 面积阈值排除），仍是同一条滤镜链。`tools\_smoke_v083_multiface.py` **18/18 PASS**，真渲左脸 60.82 / 右脸 60.83、椭圆外背景 3.00，证据图 [docs/v0830.png](docs/v0830.png)。 前序：v0.8.2 · 泛光不再静默失效。真 bloom 需要多路 split→screen，蒙版 / 钢笔 / 文字蒙版 / V2 缩放 / 调整层这些链吃不下去；此前是把泛光从链里直接删掉，用户点了没反应也没提示。现在退回「光晕」近似（`gblur σ=11` + 提亮降对比），检查器「特效叠加」卡下写一行降级原因（`bloom_degrade_reason` 引擎与 UI 共用）。新增 `tools\_smoke_v082_bloom.py`，**24/24 PASS**；真渲平均亮度 正常泛光 151.4 vs 无特效 126.0。 同日第二项：**素材库空文件夹落盘** —— 空分组建完即写 QSettings（`medialib/extra_folders`），重启 / 换工程都还在；`tools\_smoke_v082_folders.py` 5/5 PASS。 免安装包 `PigHoushCut-0.8.2-win64.zip` 411.8 MB 已出，干净解压 + core 模型包后自检 8 项缺 0 项。
 
 **前序：v0.8.1** · 模型分包落地。`tools\build_models.ps1` 出 `PigHoushCut-models-core-<版本>.zip`（485.6 MB：人脸检测 + 人声分离 + 字幕 small）与 `-medium-<版本>.zip`（1348.1 MB），各带 SHA256；包根即 `runtime\models\`，解压到 exe 同级即可。实测：core 解压 4 s，自检 **8 项缺 0 项、exit=0**（含主包自带的 FFmpeg/libmpv）。装法、校验、重建见 [MODELS.md](MODELS.md)。
 

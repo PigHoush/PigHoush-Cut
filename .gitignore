@@ -68,3 +68,7 @@ tools/_*.txt
 *.log
 Thumbs.db
 desktop.ini
+
+!tools/_smoke_v083_multiface.py
+!tools/_shot_v0830.py
+!docs/v0830.png

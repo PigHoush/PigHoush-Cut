@@ -4221,7 +4221,9 @@ class GradePanel(QWidget):
         self.bs_face.toggled.connect(self._beauty_face_toggled)
         self.bs_face.setChecked(True)      # 与 Clip.beauty_face_on 默认一致
         self.bs_face.setEnabled(False)     # 没选片段前不可点
-        beauty_hint = QLabel("磨皮只抹皮肤纹理、不动五官轮廓；与「锐化」相反，两项同时开时锐化会被削弱")
+        beauty_hint = QLabel("磨皮只抹皮肤纹理、不动五官轮廓；与「锐化」相反，两项同时开时锐化会被削弱。\n"
+                             "多脸：画面里最多 3 张主要人脸各算各的（双人同框两个人都处理），"
+                             "比主体小很多的路人不算")
         beauty_hint.setObjectName("InspHint")
         beauty_hint.setWordWrap(True)
         lay.addWidget(Card("美颜", list(self.brows) + [self.bs_face, beauty_hint]))

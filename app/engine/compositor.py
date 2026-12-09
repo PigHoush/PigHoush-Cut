@@ -60,7 +60,7 @@ def _set_project_fps(project) -> int:
 
 # 缓存键必须含引擎版本：滤镜链改了但模型字段没变时，若签名不含版本，
 # 会直接命中旧代理片 —— 实测加黑场转场后预览仍是旧的双段叠化画面。
-ENGINE_TAG = "v0.8.2"  # v0.8.2 泛光在蒙版/缩放/调整层链上不再静默丢弃，退回光晕近似并由 UI 提示；v0.7.111 关窗不再被“未保存修改”模态框挂死（脚本/跑批走 PIGCUT_NO_CONFIRM，画面不变，仍按惯例升版）；v0.7.110 时间轴分割改成一条撤销（画面不变，仍按惯例升版）；v0.7.109 特效加泛光（真 bloom，split→screen）；v0.7.108 转场加故障抖动 / 缩放·轻推 / 缩放·冲击，特效加扫描线 / 光晕；v0.7.107 转场加圆形扩散 / 中心展开 / 斜擦×2，特效加颗粒 / 色差 / 马赛克 / 旧胶片；v0.7.106 播放器轮询播放 33ms/暂停 150ms（画面不变，仍按惯例升版）；v0.7.105 调色后接 gradfun 去 8bit 台阶；v0.7.104 美颜追脸扩到变速/裁剪/翻转
+ENGINE_TAG = "v0.8.3"  # v0.8.3 美颜多脸：一帧最多 3 张脸各裁各叠（双人同框两个人都能磨皮）；v0.8.2 泛光在蒙版/缩放/调整层链上不再静默丢弃，退回光晕近似并由 UI 提示；v0.7.111 关窗不再被“未保存修改”模态框挂死（脚本/跑批走 PIGCUT_NO_CONFIRM，画面不变，仍按惯例升版）；v0.7.110 时间轴分割改成一条撤销（画面不变，仍按惯例升版）；v0.7.109 特效加泛光（真 bloom，split→screen）；v0.7.108 转场加故障抖动 / 缩放·轻推 / 缩放·冲击，特效加扫描线 / 光晕；v0.7.107 转场加圆形扩散 / 中心展开 / 斜擦×2，特效加颗粒 / 色差 / 马赛克 / 旧胶片；v0.7.106 播放器轮询播放 33ms/暂停 150ms（画面不变，仍按惯例升版）；v0.7.105 调色后接 gradfun 去 8bit 台阶；v0.7.104 美颜追脸扩到变速/裁剪/翻转
 
 
 def _sigjson(obj) -> str:
@@ -2324,25 +2324,29 @@ class Compositor(QObject):
                 # crop 与 overlay 用同一串逐帧表达式，人走动时框跟着走；
                 # 椭圆 alpha 保证边缘不留方块接缝。
                 if bf_plan and not bf_plan.get("skip"):
-                    args += ["-loop", "1", "-framerate", f"{_fps()}",
-                             "-t", f"{take:.3f}", "-i", str(bf_plan["mask"])]
-                    _mi = aidx
-                    aidx += 1
-                    inputs.append(str(bf_plan["mask"]))
+                    # v0.8.3：一帧几张脸就叠几次。每张脸各自裁框、各自羽化，
+                    # 上一张叠回的结果作为下一张的底，双人同框时两个人都能处理。
                     _tv = f"(t-{c.start / _fps():.4f})"
-                    _xe = bf_plan["x"].replace("T", _tv)
-                    _ye = bf_plan["y"].replace("T", _tv)
-                    _cw, _ch = int(bf_plan["cw"]), int(bf_plan["ch"])
-                    _flo = ",".join(bf_plan["filters"])
-                    _bt = f"{tag}b"
-                    chains.append(f"[{tag}]split=2[{_bt}0][{_bt}1]")
-                    chains.append(f"[{_bt}1]crop={_cw}:{_ch}:'{_xe}':'{_ye}'"
-                                  + (f",{_flo}" if _flo else "")
-                                  + f",format=rgba[{_bt}2]")
-                    chains.append(f"[{_bt}2][{_mi}:v]alphamerge[{_bt}3]")
-                    chains.append(f"[{_bt}0][{_bt}3]overlay=x='{_xe}':y='{_ye}'"
-                                  f":format=auto[{_bt}4]")
-                    tag = f"{_bt}4"
+                    _faces = bf_plan.get("faces") or [bf_plan]
+                    for _k, _fp in enumerate(_faces):
+                        args += ["-loop", "1", "-framerate", f"{_fps()}",
+                                 "-t", f"{take:.3f}", "-i", str(_fp["mask"])]
+                        _mi = aidx
+                        aidx += 1
+                        inputs.append(str(_fp["mask"]))
+                        _xe = _fp["x"].replace("T", _tv)
+                        _ye = _fp["y"].replace("T", _tv)
+                        _cw, _ch = int(_fp["cw"]), int(_fp["ch"])
+                        _flo = ",".join(_fp["filters"])
+                        _bt = f"{tag}b{_k}"
+                        chains.append(f"[{tag}]split=2[{_bt}0][{_bt}1]")
+                        chains.append(f"[{_bt}1]crop={_cw}:{_ch}:'{_xe}':'{_ye}'"
+                                      + (f",{_flo}" if _flo else "")
+                                      + f",format=rgba[{_bt}2]")
+                        chains.append(f"[{_bt}2][{_mi}:v]alphamerge[{_bt}3]")
+                        chains.append(f"[{_bt}0][{_bt}3]overlay=x='{_xe}':y='{_ye}'"
+                                      f":format=auto[{_bt}4]")
+                        tag = f"{_bt}4"
                 # 位置关键帧：overlay 的 x/y 支持逐帧表达式（t = 时间轴秒）。
                 # 没有关键帧时仍走整数，表达式只在需要时才拼进来。
                 kfx = _kf_expr(c, "x", f"(t*{_fps()}-({c.start}))")
