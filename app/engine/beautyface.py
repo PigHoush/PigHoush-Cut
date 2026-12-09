@@ -42,6 +42,11 @@ PAD_W = 2.10        # 裁脸框宽 = 脸宽 × 2.1（含耳朵一点边）
 PAD_H = 1.90        # 裁脸框高 = 脸高 × 1.9（下巴到额头 + 一点发际）
 FEATHER = 0.07      # 椭圆边缘羽化宽度（相对裁框短边）
 INNER = 0.04        # 椭圆从裁框四边内缩的比例（0.04 = 留 4% 黑边）
+MAX_FACES = 3       # v0.8.3 一帧最多处理几张脸（双人对话取 2，三人同框给 3）
+TRACK_RADIUS = 0.12 # 跨帧归并阈值：中心距离（按画面宽归一化）小于它算同一张脸
+MIN_HITS = 2        # 只被检出一帧的（误检 / 一闪而过）不建轨迹
+FACE_AREA_RATIO = 0.35  # 只处理面积不小于「最大那张脸」35% 的：背景观众 / 路人别糊
+FACE_AREA_MIN = 0.004   # 面积下限（占整幅），约等于 0.06×0.065 的框
 
 
 # ---------------------------------------------------------------- 滤镜（全帧用）
@@ -131,20 +136,20 @@ def _stat_sig(p: Path) -> str:
         return "0:0"
 
 
-def _detect(p: Path, mp: Path, idxs: list[int],
-            box_max: int = BOX_MAX) -> list[list[float]]:
-    """在源文件的这些绝对帧号上跑 YuNet，返回 [[帧号, cx, cy, fw, fh], ...]（0~1 归一化）。
+def _detect_frames(p: Path, mp: Path, idxs: list[int],
+                   box_max: int = BOX_MAX) -> dict[int, list[list[float]]]:
+    """在源文件的这些绝对帧号上跑 YuNet，返回 {帧号: [[cx, cy, fw, fh], ...]}。
 
-    取面积最大那张（短剧 / 口播基本一个主体）；框小到 640 宽下不足 20px 的丢掉，
-    免得背景路人的误检让美颜框到处飘。
+    v0.8.3：每帧取**所有**可用脸（按面积降序，最多 MAX_FACES 张），不再只留最大那张。
+    框小到 640 宽下不足 20px 的丢掉，免得背景路人的误检让美颜框到处飘。
     """
     import cv2
 
-    rows: list[list[float]] = []
+    out: dict[int, list[list[float]]] = {}
     det = None
     cap = cv2.VideoCapture(str(p))
     if not cap.isOpened():
-        return rows
+        return out
     try:
         for idx in idxs:
             cap.set(cv2.CAP_PROP_POS_FRAMES, max(0, int(idx)))
@@ -167,17 +172,122 @@ def _detect(p: Path, mp: Path, idxs: list[int],
                 continue
             if faces is None or len(faces) == 0:
                 continue
-            best = max(faces, key=lambda f: float(f[2]) * float(f[3]))
-            x, y, bw_, bh_ = (float(best[0]), float(best[1]),
-                              float(best[2]), float(best[3]))
-            if bw_ < max(12.0, fw_ * 0.02) or bh_ < max(12.0, fh_ * 0.02):
-                continue
-            rows.append([float(idx),
-                         (x + bw_ / 2.0) / fw_, (y + bh_ / 2.0) / fh_,
-                         bw_ / fw_, bh_ / fh_])
+            got: list[list[float]] = []
+            for f in faces:
+                x, y, bw_, bh_ = (float(f[0]), float(f[1]), float(f[2]), float(f[3]))
+                if bw_ < max(12.0, fw_ * 0.02) or bh_ < max(12.0, fh_ * 0.02):
+                    continue
+                got.append([(x + bw_ / 2.0) / fw_, (y + bh_ / 2.0) / fh_,
+                            bw_ / fw_, bh_ / fh_])
+            got.sort(key=lambda r: r[2] * r[3], reverse=True)
+            if got:
+                out[int(idx)] = got[:MAX_FACES]
     finally:
         cap.release()
+    return out
+
+
+def _cluster(frames: dict[int, list[list[float]]],
+             idxs: list[int]) -> list[list[list[float]]]:
+    """跨帧把脸归并成轨迹：同一条轨迹相邻采样点的中心距离小于 TRACK_RADIUS。
+
+    返回 [[ [帧号, cx, cy, fw, fh], ... ], ...]，一条 = 一个人。
+    一帧里同一轨迹只收一张脸（两张脸贴到阈值内时按面积大的优先）。
+    """
+    tracks: list[list[list[float]]] = []
+    for idx in idxs:
+        faces = frames.get(int(idx), [])
+        if not faces:
+            continue
+        used: set[int] = set()
+        for cx, cy, fw, fh in faces:
+            best, bd = -1, TRACK_RADIUS
+            for ti, tr in enumerate(tracks):
+                if ti in used:
+                    continue
+                lx, ly = tr[-1][1], tr[-1][2]
+                d = math.hypot(cx - lx, cy - ly)
+                if d < bd:
+                    best, bd = ti, d
+            if best < 0:
+                tracks.append([[float(idx), cx, cy, fw, fh]])
+            else:
+                tracks[best].append([float(idx), cx, cy, fw, fh])
+                used.add(best)
+    # 只出现一帧的多半是误检；按平均面积排，并丢掉明显比主体小的脸
+    # （背景观众 / 走廊路人），否则双人对话会顺手把群众也糊了。
+    keep = [t for t in tracks if len(t) >= MIN_HITS]
+    keep.sort(key=lambda t: -sum(r[3] * r[4] for r in t) / float(len(t)))
+    if keep:
+        top = sum(r[3] * r[4] for r in keep[0]) / float(len(keep[0]))
+        keep = [t for t in keep
+                if sum(r[3] * r[4] for r in t) / float(len(t))
+                >= max(FACE_AREA_MIN, top * FACE_AREA_RATIO)]
+    return keep[:MAX_FACES]
+
+
+def _detect(p: Path, mp: Path, idxs: list[int],
+            box_max: int = BOX_MAX) -> list[list[float]]:
+    """单脸版（v0.7.x 的 track()/track_at() 仍在用）：只取每帧面积最大那张。"""
+    frames = _detect_frames(p, mp, idxs, box_max)
+    rows: list[list[float]] = []
+    for idx in idxs:
+        got = frames.get(int(idx))
+        if not got:
+            continue
+        r = got[0]
+        rows.append([float(idx), r[0], r[1], r[2], r[3]])
     return _median3(rows)
+
+
+def _rows_multi_for(p: Path, mp: Path, idxs: list[int], tmap: dict[int, float],
+                    cf: Path, box_max: int) -> list[list[list[float]]]:
+    """多脸版缓存趟：命中读 JSON（嵌套数组），否则检测 + 归并 + 把 t 贴上去。"""
+    if cf.exists():
+        try:
+            got = json.loads(cf.read_text(encoding="utf-8"))
+            if isinstance(got, list) and got:
+                tracks = [[[float(v) for v in r] for r in tr
+                           if isinstance(r, (list, tuple)) and len(r) >= 5]
+                          for tr in got if isinstance(tr, (list, tuple))]
+                tracks = [t for t in tracks if t]
+                if tracks:
+                    return tracks
+        except (OSError, ValueError):
+            pass
+    frames = _detect_frames(p, mp, idxs, box_max)
+    tracks = _cluster(frames, idxs)
+    rows = [[[tmap.get(int(r[0]), 0.0), r[1], r[2], r[3], r[4]] for r in tr]
+            for tr in tracks]
+    rows = [_median3(tr) for tr in rows]
+    if rows:
+        try:
+            cf.write_text(json.dumps(rows, ensure_ascii=False), encoding="utf-8")
+        except OSError:
+            pass
+    return rows
+
+
+def track_faces_at(path, root, pairs, box_max: int = BOX_MAX) -> list[list[list[float]]]:
+    """v0.8.3：按 (片段内秒, 源帧) 采样，返回**多条**轨迹。
+
+    每条 = 一个人的 [[t, cx, cy, fw, fh], ...]；没人脸时返回 []。
+    缓存键带 `m_` 前缀 + 采样点串，与单脸版的 `a_` 缓存互不干扰。
+    """
+    p = Path(path)
+    mp = _model(root)
+    if mp is None or not p.exists() or not pairs:
+        return []
+    idxs = [max(0, int(round(float(f)))) for _t, f in pairs]
+    if not idxs:
+        return []
+    cdir = cache_dir(root)
+    cdir.mkdir(parents=True, exist_ok=True)
+    raw = (f"m|{p.name}|{_stat_sig(p)}|{'/'.join(map(str, idxs))}|{box_max}"
+           f"|{MAX_FACES}:{TRACK_RADIUS:g}:{MIN_HITS}:{FACE_AREA_RATIO:g}:{FACE_AREA_MIN:g}")
+    cf = cdir / ("m_" + hashlib.sha1(raw.encode("utf-8")).hexdigest()[:16] + ".json")
+    tmap = {max(0, int(round(float(f)))): float(t) for t, f in pairs}
+    return _rows_multi_for(p, mp, idxs, tmap, cf, box_max)
 
 
 def _rows_for(p: Path, mp: Path, idxs: list[int], tmap: dict[int, float],
@@ -336,57 +446,71 @@ def plan(c, root, sw: float, sh: float, out0: float, out1: float,
         sf = float(getattr(c, "src_in", 0) or 0) + c.src_frames_at(of)
         pairs.append(((of - out0) / float(fps), int(round(sf))))
     rows = track_at(src, root, pairs)
-    if not rows:
-        return None
-
-    # 脸框从「源画面归一化」换算到「本链处理画面归一化」
-    mapped = []
-    for t, cx, cy, fw, fh in rows:
-        if crop:
-            bx, by, bw, bh = crop
-            cx = (cx - bx) / bw
-            cy = (cy - by) / bh
-            fw = fw / bw
-            fh = fh / bh
-        if flip_h:
-            cx = 1.0 - cx
-        if flip_v:
-            cy = 1.0 - cy
-        if not (-0.15 <= cx <= 1.15 and -0.15 <= cy <= 1.15):
-            continue                           # 裁完已经不在画面里的脸不管
-        mapped.append([t, max(0.0, min(1.0, cx)), max(0.0, min(1.0, cy)),
-                       min(1.0, fw), min(1.0, fh)])
-    if not mapped:
+    tracks = track_faces_at(src, root, pairs)
+    if not tracks:
         return None
 
     sw_i, sh_i = max(2, int(round(sw))), max(2, int(round(sh)))
-    # 脸框尺寸取 90 分位：人脸走近时框会变大，按最大值会糊到背景，
-    # 按中位数又会裁掉鼻子；九成位置都罩得住的那档最稳。
-    fws = sorted(r[3] for r in mapped)
-    fhs = sorted(r[4] for r in mapped)
-    fw = fws[min(len(fws) - 1, int(len(fws) * 0.9))]
-    fh = fhs[min(len(fhs) - 1, int(len(fhs) * 0.9))]
-    # 远景全身（人脸不到画面宽 5%）时，放大到 2.1 倍的框会盖住半个身子，
-    # 糊出来是一片雾，不如什么都不做 —— 返回 skip，调用方既不整帧糊也不加局部链。
-    if fw < 0.05:
+    _flo = filters(c)
+    faces: list[dict] = []
+
+    for rows in tracks:
+        # 脸框从「源画面归一化」换算到「本链处理画面归一化」
+        mapped = []
+        for t, cx, cy, fw, fh in rows:
+            if crop:
+                bx, by, bw, bh = crop
+                cx = (cx - bx) / bw
+                cy = (cy - by) / bh
+                fw = fw / bw
+                fh = fh / bh
+            if flip_h:
+                cx = 1.0 - cx
+            if flip_v:
+                cy = 1.0 - cy
+            if not (-0.15 <= cx <= 1.15 and -0.15 <= cy <= 1.15):
+                continue                       # 裁完已经不在画面里的脸不管
+            mapped.append([t, max(0.0, min(1.0, cx)), max(0.0, min(1.0, cy)),
+                           min(1.0, fw), min(1.0, fh)])
+        if not mapped:
+            continue
+
+        # 脸框尺寸取 90 分位：人脸走近时框会变大，按最大值会糊到背景，
+        # 按中位数又会裁掉鼻子；九成位置都罩得住的那档最稳。
+        fws = sorted(r[3] for r in mapped)
+        fhs = sorted(r[4] for r in mapped)
+        fw = fws[min(len(fws) - 1, int(len(fws) * 0.9))]
+        fh = fhs[min(len(fhs) - 1, int(len(fhs) * 0.9))]
+        # 远景全身（人脸不到画面宽 5%）时，放大到 2.1 倍的框会盖住半个身子，
+        # 糊出来是一片雾。这一张脸跳过，别的脸照旧处理。
+        if fw < 0.05 or fh < 0.05:
+            continue
+        cw = int(max(24, min(sw_i, round(fw * sw_i * PAD_W))))
+        ch = int(max(24, min(sh_i, round(fh * sh_i * PAD_H))))
+        cw -= cw % 2
+        ch -= ch % 2
+
+        xs, ys = [], []
+        for _t, cx, cy, _fw, _fh in mapped:
+            px = float(cx) * sw_i - cw / 2.0
+            py = float(cy) * sh_i - ch / 2.0
+            xs.append(max(0.0, min(float(sw_i - cw), px)))
+            ys.append(max(0.0, min(float(sh_i - ch), py)))
+
+        faces.append({"mask": mask_png(cw, ch, root), "cw": cw, "ch": ch,
+                      "x": _steps_expr([r[0] for r in mapped], xs, t_off),
+                      "y": _steps_expr([r[0] for r in mapped], ys, t_off),
+                      "filters": _flo})
+
+    if not faces:
+        # 检出了脸但都太小：既不整帧糊，也不加局部链
         return {"skip": True}
-    cw = int(max(24, min(sw_i, round(fw * sw_i * PAD_W))))
-    ch = int(max(24, min(sh_i, round(fh * sh_i * PAD_H))))
-    cw -= cw % 2
-    ch -= ch % 2
-
-    xs, ys = [], []
-    for _t, cx, cy, _fw, _fh in mapped:
-        px = float(cx) * sw_i - cw / 2.0
-        py = float(cy) * sh_i - ch / 2.0
-        xs.append(max(0.0, min(float(sw_i - cw), px)))
-        ys.append(max(0.0, min(float(sh_i - ch), py)))
-
-    x_expr = _steps_expr([r[0] for r in mapped], xs, t_off)
-    y_expr = _steps_expr([r[0] for r in mapped], ys, t_off)
-    return {"mask": mask_png(cw, ch, root), "cw": cw, "ch": ch,
-            "x": x_expr, "y": y_expr,
-            "filters": filters(c)}
+    # 顶层键沿用「最大那张脸」的字段（v0.7.x 的调用与测试不必改），
+    # faces 才是 v0.8.3 真正要逐个叠回的全部脸。
+    out = dict(faces[0])
+    out["faces"] = faces
+    out["count"] = len(faces)
+    return out
 
 
 def _steps_expr(ts: list[float], vs: list[float], t_off: float) -> str:
