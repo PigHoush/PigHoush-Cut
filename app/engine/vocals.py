@@ -30,6 +30,7 @@ import wave
 from pathlib import Path
 
 import numpy as np
+from ..proc import popen as _popen, run as _run   # 无控制台黑窗
 from ..roots import ROOT  # noqa: E402  —— 打包后根目录由 exe 位置决定
 
 SR = 44100
@@ -87,7 +88,7 @@ def ensure_model(report=None, cancel=None) -> Path:
         env = dict(os.environ)
         env["NO_PROXY"] = "*"
         env["no_proxy"] = "*"
-        with subprocess.Popen(
+        with _popen(
                 ["curl.exe", "-L", "--fail", "--silent", "--show-error",
                  "--max-time", "900", "-o", str(tmp), MODEL_URL],
                 env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as pr:
@@ -238,7 +239,7 @@ def extract_mix(src: str | Path, out: Path, src_in: float = 0.0,
         cmd += ["-t", f"{dur:.3f}"]
     cmd += ["-i", str(src), "-vn", "-ac", "2", "-ar", str(SR),
             "-c:a", "pcm_s16le", str(out)]
-    r = subprocess.run(cmd, capture_output=True, timeout=1800)
+    r = _run(cmd, capture_output=True, timeout=1800)
     if r.returncode != 0 or not out.is_file():
         raise RuntimeError("抽音轨失败：" +
                            (r.stderr or b"").decode("utf-8", "ignore")[:300])

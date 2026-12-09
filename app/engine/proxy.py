@@ -14,8 +14,9 @@ from __future__ import annotations
 
 import hashlib
 import json
-import subprocess
 from pathlib import Path
+
+from ..proc import run as _run      # 无控制台黑窗
 
 PROXY_HEIGHT = 540
 PROXY_CRF = 26          # v0.7.24：默认仍走 CRF 26，老代理缓存继续命中
@@ -64,7 +65,7 @@ def ready(src: str | Path, cache_root: Path, height: int = PROXY_HEIGHT,
 
 def _probe_h(src: Path) -> int:
     try:
-        r = subprocess.run(
+        r = _run(
             ["ffprobe", "-v", "error", "-select_streams", "v:0",
              "-show_entries", "stream=height", "-of", "json", str(src)],
             capture_output=True, text=True, timeout=20)
@@ -105,7 +106,7 @@ def make(src: str | Path, cache_root: Path, height: int = PROXY_HEIGHT,
             "-pix_fmt", "yuv420p", "-an", "-movflags", "+faststart",
             str(tmp)]
     try:
-        r = subprocess.run(args, capture_output=True, text=True, timeout=timeout)
+        r = _run(args, capture_output=True, text=True, timeout=timeout)
         if r.returncode != 0 or not tmp.exists() or tmp.stat().st_size <= MIN_BYTES:
             if tmp.exists():
                 tmp.unlink(missing_ok=True)

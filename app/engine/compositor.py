@@ -24,6 +24,8 @@ from pathlib import Path
 
 from PySide6.QtCore import QObject, QProcess, Signal
 
+from ..proc import popen as _popen, run as _run   # 无控制台黑窗
+
 from . import hsl7 as hsl7tool
 from . import wheels as wheelstool
 from . import curves as curvestool
@@ -61,7 +63,7 @@ def _set_project_fps(project) -> int:
 
 # 缓存键必须含引擎版本：滤镜链改了但模型字段没变时，若签名不含版本，
 # 会直接命中旧代理片 —— 实测加黑场转场后预览仍是旧的双段叠化画面。
-ENGINE_TAG = "v0.8.8"  # v0.8.8 色温改 mired 等感知、曝光细调更灵敏；v0.8.7 关于/--version；v0.8.6 调色关键帧合并 LUT：一帧最多 3 张脸各裁各叠（双人同框两个人都能磨皮）；v0.8.2 泛光在蒙版/缩放/调整层链上不再静默丢弃，退回光晕近似并由 UI 提示；v0.7.111 关窗不再被“未保存修改”模态框挂死（脚本/跑批走 PIGCUT_NO_CONFIRM，画面不变，仍按惯例升版）；v0.7.110 时间轴分割改成一条撤销（画面不变，仍按惯例升版）；v0.7.109 特效加泛光（真 bloom，split→screen）；v0.7.108 转场加故障抖动 / 缩放·轻推 / 缩放·冲击，特效加扫描线 / 光晕；v0.7.107 转场加圆形扩散 / 中心展开 / 斜擦×2，特效加颗粒 / 色差 / 马赛克 / 旧胶片；v0.7.106 播放器轮询播放 33ms/暂停 150ms（画面不变，仍按惯例升版）；v0.7.105 调色后接 gradfun 去 8bit 台阶；v0.7.104 美颜追脸扩到变速/裁剪/翻转
+ENGINE_TAG = "v0.8.9"  # v0.8.9 导入/暂停弹黑窗与预览慢：外部进程统一无窗、时间轴暂停不再重渲静帧、单段无效果直接播源片；v0.8.8 色温改 mired 等感知、曝光细调更灵敏；v0.8.7 关于/--version；v0.8.6 调色关键帧合并 LUT：一帧最多 3 张脸各裁各叠（双人同框两个人都能磨皮）；v0.8.2 泛光在蒙版/缩放/调整层链上不再静默丢弃，退回光晕近似并由 UI 提示；v0.7.111 关窗不再被“未保存修改”模态框挂死（脚本/跑批走 PIGCUT_NO_CONFIRM，画面不变，仍按惯例升版）；v0.7.110 时间轴分割改成一条撤销（画面不变，仍按惯例升版）；v0.7.109 特效加泛光（真 bloom，split→screen）；v0.7.108 转场加故障抖动 / 缩放·轻推 / 缩放·冲击，特效加扫描线 / 光晕；v0.7.107 转场加圆形扩散 / 中心展开 / 斜擦×2，特效加颗粒 / 色差 / 马赛克 / 旧胶片；v0.7.106 播放器轮询播放 33ms/暂停 150ms（画面不变，仍按惯例升版）；v0.7.105 调色后接 gradfun 去 8bit 台阶；v0.7.104 美颜追脸扩到变速/裁剪/翻转
 
 
 def _sigjson(obj) -> str:
@@ -1331,6 +1333,58 @@ def _audio_chains(c, idx: int, a_len: int, a_off: int, start_abs: int,
     return chains
 
 
+def plain_preview_src(project):
+    """v0.8.9：整条时间线只有一段、且这段没有任何效果时，直接播源文件。
+
+    为什么要这条快路：合成要把整条片重编码一遍（1080p/30fps 实测约 4 倍实时，
+    20 秒片要渲 4 秒），而「刚导入一段素材、按空格」是最常见的第一次预览，
+    用户体感就是"导入之后预览特别慢"。这种情况下画面 = 源片，没有任何一步
+    需要 ffmpeg，直接交给播放器即可。
+
+    判据全部保守，任何一项不确定就走合成，绝不为了快把效果漏掉：
+    - 时间线只有一条 clip，在 V1、起点 0；
+    - 这条 clip 所有字段都等于默认值（调色 / 特效 / 文字 / 变速 / 蒙版 / 关键帧 /
+      美颜 / 边框…用 dataclass 默认实例逐项比，新增字段自动被覆盖到）；
+    - 工程画布尺寸 == 源片显示尺寸；工程 fps == 源片帧率；
+    - 片段时长 == 源片整段（没裁头尾）。
+    返回可直接播放的 Path，否则 None。
+    """
+    import dataclasses
+
+    from ..io import probe as io_probe
+    from ..model.project import Clip
+
+    try:
+        clips = project.all_clips()
+    except Exception:                              # noqa: BLE001
+        return None
+    if len(clips) != 1:
+        return None
+    c = clips[0]
+    if c.track != "video" or not getattr(c, "src", ""):
+        return None
+    if int(c.start) != 0:
+        return None
+    ref = Clip(id=c.id, name=c.name, start=c.start, dur=c.dur, src=c.src, track=c.track)
+    for f in dataclasses.fields(Clip):
+        if getattr(c, f.name, None) != getattr(ref, f.name):
+            return None
+    pfps = int(getattr(project, "fps", 0) or 25)
+    try:
+        info = io_probe.probe(str(c.src), fps=pfps)
+    except Exception:                              # noqa: BLE001
+        return None
+    W, H = canvas_of(project)
+    if (int(info.w), int(info.h)) != (int(W), int(H)):
+        return None
+    if abs(float(info.fps or 0) - float(pfps)) > 0.01:
+        return None
+    if int(c.dur) != int(info.dur):
+        return None
+    path = Path(str(c.src))
+    return path if path.exists() else None
+
+
 class Compositor(QObject):
     progress = Signal(int)          # 0–100
     finished = Signal(str)          # 输出文件路径
@@ -1429,7 +1483,7 @@ class Compositor(QObject):
             return self._probe_cache[p]
         info = {"w": 0, "h": 0, "dur": 0.0, "audio": False}
         try:
-            r = subprocess.run(
+            r = _run(
                 ["ffprobe", "-v", "error", "-show_entries",
                  "stream=codec_type,width,height,duration:"
                  "stream_side_data=rotation:stream_tags=rotate", "-of", "json", p],
@@ -2796,8 +2850,8 @@ class Compositor(QObject):
                               still=True, audio_on=False, proxy=proxy)
         proc = None
         try:
-            proc = subprocess.Popen(args, stdout=subprocess.PIPE,
-                                    stderr=subprocess.PIPE, text=True)
+            proc = _popen(args, stdout=subprocess.PIPE,
+                          stderr=subprocess.PIPE, text=True)
             self._still_proc = proc
             try:
                 proc.communicate(timeout=timeout)

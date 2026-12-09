@@ -3372,7 +3372,18 @@ class TimelineView(QWidget):
             self.statusChanged.emit(f"{tag} 轨道已锁定 · 先点轨道头小锁解锁再插入")
             return None
         # 插入点吸附到最近的剪辑点：播放头贴着某段末尾时不会切出 1 帧碎片
-        at = self.playhead if at is None else max(0, int(at))
+        if at is None:
+            # v0.8.9：素材库双击 / 右键「插入到时间轴」按剪映习惯左对齐——
+            # 这条轨有内容就接在最后一段末尾，整条轨空就从 0 帧起。
+            # 以前一律落播放头：播放头停在中间时插出来的片子左边空一截，
+            # 用起来就是「素材没有自动靠左」。
+            at = max((int(c.end) for c in tr.clips), default=0)
+        else:
+            at = max(0, int(at))
+        if not self.project.all_clips():
+            # 空时间线：无论双击还是从资源管理器拖进来，第一段一律落 0，
+            # 不按鼠标落点留空隙
+            at = 0
         at, snapped = self._snap_insert(at)
         move_head = snapped or at != self.playhead
         nid = max([c.id for c in self.project.all_clips()] + [0]) + 1

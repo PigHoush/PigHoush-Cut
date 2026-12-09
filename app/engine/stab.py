@@ -19,6 +19,7 @@ from pathlib import Path
 from PySide6.QtCore import QThread, Signal
 
 from ..io.probe import display_rotation
+from ..proc import run as _run      # 无控制台黑窗
 from ..roots import ROOT  # noqa: E402  —— 打包后根目录由 exe 位置决定
 
 CACHE = ROOT / "runtime" / "cache" / "stab"
@@ -257,7 +258,7 @@ def probe_size(path: str) -> tuple[int, int, float]:
     """读缓存的实际尺寸与时长（ffprobe），失败返回 (0,0,0)。"""
     import json
     try:
-        r = subprocess.run(
+        r = _run(
             ["ffprobe", "-v", "error", "-select_streams", "v:0",
              "-show_entries", "stream=width,height:format=duration", "-of", "json",
              str(path)], capture_output=True, text=True, timeout=20)
