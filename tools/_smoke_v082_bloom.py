@@ -26,6 +26,7 @@ os.environ.setdefault("OPENCV_LOG_LEVEL", "ERROR")
 
 import numpy as np                                              # noqa: E402
 from PIL import Image                                           # noqa: E402
+from PySide6.QtCore import Qt                                   # noqa: E402
 from PySide6.QtWidgets import QApplication                      # noqa: E402
 
 from app.engine import compositor as C                          # noqa: E402
@@ -147,6 +148,33 @@ def main():
         ok(mean_lum(shots["adjust"]) > mean_lum(shots["none"]) + 2,
            "adjust：降级后画面确实变了（不是静默没反应）",
            f"{mean_lum(shots['adjust']):.1f} vs {mean_lum(shots['none']):.1f}")
+
+    print("[4] 界面提示")
+    try:
+        from app.ui.main_window import MainWindow, setup_app   # noqa: PLC0415
+        setup_app(app)
+        win = MainWindow()
+        win.setAttribute(Qt.WA_DontShowOnScreen, True)
+        win.show()
+        app.processEvents()
+        pm2 = mkproj("mask")
+        win.load_project(pm2)
+        app.processEvents()
+        c2 = [x for x in win.project.all_clips() if x.track == "video"][0]
+        ok(list(getattr(c2, "fx_stack", [])) == ["bloom"] and bool(c2.mask),
+           "工程里的片段确实带泛光 + 蒙版", str(getattr(c2, "fx_stack", None)))
+        win.inspector.refresh(c2, 1, None)
+        app.processEvents()
+        txt = win.inspector.fx_stack_lab.text()
+        ok("泛光已降级" in txt and "蒙版" in txt, "带蒙版时检查器写明降级原因", txt.replace("\n", " / "))
+        c2.mask = None                                  # 去掉蒙版 → 提示应消失
+        win.inspector.refresh(c2, 1, None)
+        app.processEvents()
+        txt2 = win.inspector.fx_stack_lab.text()
+        ok("降级" not in txt2, "去掉蒙版后提示消失", txt2.replace("\n", " / "))
+        win.close()
+    except Exception as e:                              # noqa: BLE001
+        ok(False, "界面提示段", repr(e))
 
     print(f"\n合计 {len(PASS) + len(FAIL)} 项，PASS {len(PASS)}，FAIL {len(FAIL)}")
     for f in FAIL:
