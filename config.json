@@ -3,5 +3,7 @@
   "ffmpeg": "",
   "gui_smoke": "runtime\\cache\\gui-smoke.png",
   "selftest_out": "runtime\\cache\\selftest.txt",
-  "log_dir": "runtime\\cache"
+  "log_dir": "runtime\\cache",
+  "cache_keep_days": 0,
+  "cache_max_mb": 0
 }

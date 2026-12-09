@@ -3859,36 +3859,45 @@ class MainWindow(QMainWindow):
 
         lines = []
         total = 0.0
+        small_mb = 0.0
+        small_n = 0
         for r in rows:
             total += r["mb"]
-            if r["files"]:
+            if not r["files"]:
+                continue
+            if r["mb"] >= 1.0:
                 lines.append(f"{r['label']}：{r['mb']:.1f} MB · {r['files']} 个 · 最旧 {fmt_t(r['oldest'])}")
             else:
-                lines.append(f"{r['label']}：空")
+                small_mb += r["mb"]
+                small_n += 1
+        if small_n:
+            lines.append(f"其余 {small_n} 类合计 {small_mb:.2f} MB")
         box = QMessageBox(self)
         box.setWindowTitle("缓存")
         box.setText(f"临时文件共 {total:.1f} MB")
         # 明细直接进正文：Qt 内建的"展开/收起明细"按钮是英文，且一点就变 Hide Details
-        box.setInformativeText("\n".join(lines) + "\n\n都是删了会自己重建的中间文件；"
-                               "AI 转写缓存删了要重跑 Whisper，智能抠像删了要重新逐帧抠，最慢。")
+        box.setInformativeText("\n".join(lines) + "\n\n都是删了会自己重建的中间文件。"
+                               "推荐清理＝分段/预览 7 天前的，未归类（测试残留）直接清，其余 30 天前的"
+                               "（导出临时全清）；AI 转写与智能抠像删了最慢，要重跑。")
         # 标准按钮在没装中文翻译包时会显示英文，且顺序由平台决定 —— 自定义三个按钮按左到右排
-        b30 = box.addButton("只清 30 天前", QMessageBox.AcceptRole)
+        brec = box.addButton("按推荐清理", QMessageBox.AcceptRole)
         ball = box.addButton("全部清空", QMessageBox.DestructiveRole)
         bno = box.addButton("取消", QMessageBox.RejectRole)
-        box.setDefaultButton(b30)
+        box.setDefaultButton(brec)
         box.setEscapeButton(bno)
         box.exec()
         clicked = box.clickedButton()
         if clicked is None or clicked is bno:
             return
-        days = 30 if clicked is b30 else None
-        done = cache_mod.purge(older_days=days)
-        n = sum(v[0] for v in done.values())
-        mb = round(sum(v[1] for v in done.values()), 1)
+        res = cache_mod.clean(days=None if clicked is brec else 0)
+        n = res["files"]
+        mb = res["mb"]
         self._refresh_cache_badge()
-        self._on_status(f"清理{' 30 天前' if days else '全部'}缓存 · 删 {n} 个文件 · 释放 {mb} MB")
-        QMessageBox.information(self, "清理完成", f"删了 {n} 个文件，释放 {mb} MB。\n" + "\n".join(
-            f"{cache_mod.KINDS[k][1]}：{v[0]} 个 / {v[1]} MB" for k, v in done.items() if v[0]))
+        self._on_status(f"清理{'推荐策略' if clicked is brec else '全部'}缓存 · 删 {n} 个文件 · 释放 {mb} MB")
+        QMessageBox.information(self, "清理完成", f"删了 {n} 个文件，释放 {mb} MB。\n"
+                                f"（{res['before_mb']:.1f} MB → {res['after_mb']:.1f} MB）\n" + "\n".join(
+                                    f"{cache_mod.label_of(k)}：{v[0]} 个 / {v[1]} MB"
+                                    for k, v in res["done"].items() if v[0]))
 
     def _on_edited(self):
         """撤销栈有变化就代表模型被动过（撤销/重做同样算未保存）"""

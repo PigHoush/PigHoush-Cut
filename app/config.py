@@ -8,6 +8,8 @@
 - `gui_smoke`         `--gui-smoke` 不带参数时的截图落点（默认 runtime\\cache\\gui-smoke.png）
 - `selftest_out`      `--selftest` 的报告落点（默认 runtime\\cache\\selftest.txt）
 - `log_dir`           构建/诊断日志目录（默认 runtime\\cache）
+- `cache_keep_days`   `--clean-cache` 的天数（0 = 用各类默认：分段/预览/未归类 7 天，其余 30 天）
+- `cache_max_mb`      缓存体积上限（0 = 不限；超了从最旧的孤儿文件删）
 """
 from __future__ import annotations
 
@@ -22,6 +24,8 @@ DEFAULTS = {
     "gui_smoke": "runtime\\cache\\gui-smoke.png",
     "selftest_out": "runtime\\cache\\selftest.txt",
     "log_dir": "runtime\\cache",
+    "cache_keep_days": 0,
+    "cache_max_mb": 0,
 }
 
 ENV_MAP = {
@@ -29,6 +33,8 @@ ENV_MAP = {
     "PIGCUT_GUI_SMOKE_OUT": "gui_smoke",
     "PIGCUT_SELFTEST_OUT": "selftest_out",
     "PIGCUT_LOG_DIR": "log_dir",
+    "PIGCUT_CACHE_KEEP_DAYS": "cache_keep_days",
+    "PIGCUT_CACHE_MAX_MB": "cache_max_mb",
 }
 
 
