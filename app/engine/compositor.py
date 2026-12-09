@@ -61,7 +61,7 @@ def _set_project_fps(project) -> int:
 
 # 缓存键必须含引擎版本：滤镜链改了但模型字段没变时，若签名不含版本，
 # 会直接命中旧代理片 —— 实测加黑场转场后预览仍是旧的双段叠化画面。
-ENGINE_TAG = "v0.8.5"  # v0.8.5 调色技术段搬进 LUT 并改线性空间（白平衡 Bradford 色适应 + 曝光乘性 EV + 对比 pivot + 保 luma 饱和），整条 look 一张 65³；v0.8.4 调色 LUT 合并：一帧最多 3 张脸各裁各叠（双人同框两个人都能磨皮）；v0.8.2 泛光在蒙版/缩放/调整层链上不再静默丢弃，退回光晕近似并由 UI 提示；v0.7.111 关窗不再被“未保存修改”模态框挂死（脚本/跑批走 PIGCUT_NO_CONFIRM，画面不变，仍按惯例升版）；v0.7.110 时间轴分割改成一条撤销（画面不变，仍按惯例升版）；v0.7.109 特效加泛光（真 bloom，split→screen）；v0.7.108 转场加故障抖动 / 缩放·轻推 / 缩放·冲击，特效加扫描线 / 光晕；v0.7.107 转场加圆形扩散 / 中心展开 / 斜擦×2，特效加颗粒 / 色差 / 马赛克 / 旧胶片；v0.7.106 播放器轮询播放 33ms/暂停 150ms（画面不变，仍按惯例升版）；v0.7.105 调色后接 gradfun 去 8bit 台阶；v0.7.104 美颜追脸扩到变速/裁剪/翻转
+ENGINE_TAG = "v0.8.6"  # v0.8.6 调色关键帧也走合并 LUT（整条 look 按段烘表，静态与关键帧同一套语义）；v0.8.5 技术段线性化；v0.8.4 四张 LUT 合并：一帧最多 3 张脸各裁各叠（双人同框两个人都能磨皮）；v0.8.2 泛光在蒙版/缩放/调整层链上不再静默丢弃，退回光晕近似并由 UI 提示；v0.7.111 关窗不再被“未保存修改”模态框挂死（脚本/跑批走 PIGCUT_NO_CONFIRM，画面不变，仍按惯例升版）；v0.7.110 时间轴分割改成一条撤销（画面不变，仍按惯例升版）；v0.7.109 特效加泛光（真 bloom，split→screen）；v0.7.108 转场加故障抖动 / 缩放·轻推 / 缩放·冲击，特效加扫描线 / 光晕；v0.7.107 转场加圆形扩散 / 中心展开 / 斜擦×2，特效加颗粒 / 色差 / 马赛克 / 旧胶片；v0.7.106 播放器轮询播放 33ms/暂停 150ms（画面不变，仍按惯例升版）；v0.7.105 调色后接 gradfun 去 8bit 台阶；v0.7.104 美颜追脸扩到变速/裁剪/翻转
 
 
 def _sigjson(obj) -> str:
@@ -663,6 +663,75 @@ def _lut_kf_steps(c, prop: str, render, var: str) -> list[str]:
     return ["format=rgb24"] + body
 
 
+def _baked_kf_steps(c, root, var: str, grade_size: int,
+                    beauty_full: bool, sh: float) -> list[str]:
+    """带关键帧的调色：整条 look 按段烘一张 LUT，段内取中点值，用 enable 切段。
+
+    v0.8.5.1：以前带帧走的是 eq / colortemperature / colorbalance / 四张 33³ 的旧链，
+    和静态路径（v0.8.5 的线性曝光 + 白平衡）是两套语义 —— 同一组数值，打不打关键帧
+    画面不一样，使用者只会觉得「一拖滑杆颜色就变了」。这里把技术段与四步创作调色
+    按段各烘一张表（同一条 build_table 路径），静态与关键帧就只剩「段数」的差别。
+    段数封顶 10 段：每段一张 33³ 表约 0.7s，再密就拖慢预览了。
+    """
+    kf = c.kf or {}
+    tprops = [p for p in ("brightness", "contrast", "saturation", "gamma",
+                          "temp", "tint", "hue", "hsl_sat", "hsl_light") if kf.get(p)]
+    lprops = [p for p in ("lut_curves", "lut_wheels", "lut_hsl7", "lut_huesat")
+              if kf.get(p)]
+    if not tprops and not lprops:
+        return []
+    dur = max(1, int(c.dur))
+    edges = {0, dur}
+    for p in tprops:
+        for a, b, _v in _grade_segments(c, p):
+            edges.add(a)
+            edges.add(b)
+    for p in lprops:
+        for a, b in _lut_segments(c, p, max_seg=10):
+            edges.add(a)
+            edges.add(b)
+    edges = sorted(x for x in edges if 0 <= x <= dur)
+    if len(edges) - 1 > 10:
+        keep = [edges[0]]
+        step = (len(edges) - 1) / 10.0
+        for i in range(1, 10):
+            keep.append(edges[int(round(i * step))])
+        keep.append(edges[-1])
+        edges = sorted(set(keep))
+
+    import copy as _copy
+    body = []
+    for a, b in zip(edges, edges[1:]):
+        if b <= a:
+            continue
+        mid = (a + b) // 2
+        shim = _copy.copy(c)
+        for p in tprops:
+            setattr(shim, p, float(c.kf_value(p, mid)))
+        for p in lprops:
+            setattr(shim, p[4:], c.kf_dict_at(p, mid))
+        path = gradetool.render(shim, root, size=grade_size)
+        if not path:
+            continue
+        body.append(f"lut3d={gradetool.filter_arg(path)}:interp=tetrahedral:"
+                    f"{_seg_enable(var, a, b)}")
+    if not body:
+        return []
+    out = []
+    if beauty_full:
+        out += _bf.filters(c)
+    if kf.get("sharp"):
+        for a, b, v in _grade_segments(c, "sharp"):
+            if v > 0.01:
+                out.append(f"unsharp=5:5:{min(100.0, v) / 100.0 * 2.5:.3f}:5:5:0.0:"
+                           f"{_seg_enable(var, a, b)}")
+    elif sh > 0.01:
+        out.append(f"unsharp=5:5:{sh / 100.0 * 2.5:.3f}:5:5:0.0")
+    out.append("format=rgb24")
+    out += body
+    return out
+
+
 def _grade_steps(c, root=None, off: int = 0, beauty_full: bool = True,
                  grade_size: int = 65) -> list[str]:
     """调色页的参数 → lavfi。全中性时返回空表，不往链里塞无用节点。
@@ -692,7 +761,12 @@ def _grade_steps(c, root=None, off: int = 0, beauty_full: bool = True,
     # PIGCUT_GRADE_SPLIT=1 强制旧路径，方便 A/B。
     lut_kf = any(kf.get(k) for k in
                  ("lut_curves", "lut_wheels", "lut_hsl7", "lut_huesat"))
-    if not lut_kf and os.environ.get("PIGCUT_GRADE_SPLIT", "") != "1":
+    # v0.8.5.1：技术段/锐化的关键帧也算「有帧」，否则静态路径会拿一个固定值烘表，
+    # 关键帧被整段丢掉（即"打了帧却不动"）。
+    any_kf = lut_kf or any(kf.get(k) for k in
+                           ("brightness", "contrast", "saturation", "gamma", "temp",
+                            "tint", "hue", "hsl_sat", "hsl_light", "sharp"))
+    if not any_kf and os.environ.get("PIGCUT_GRADE_SPLIT", "") != "1":
         gpath = gradetool.render(c, root, size=grade_size)
         if gpath:
             out = []
@@ -705,6 +779,13 @@ def _grade_steps(c, root=None, off: int = 0, beauty_full: bool = True,
             out.append(f"lut3d={gradetool.filter_arg(gpath)}:interp=tetrahedral")
             return out
         # 烘表失败（磁盘/依赖）：落到下面的旧路径，不静默丢调色
+
+    # ---- v0.8.5.1 带关键帧也走同一套语义（整条 look 按段烘表 + enable 切段）----
+    # 只在真有调色关键帧时接管；烘表失败同样落回旧路径。
+    if os.environ.get("PIGCUT_GRADE_SPLIT", "") != "1":
+        baked = _baked_kf_steps(c, root, var, grade_size, beauty_full, sh)
+        if baked:
+            return baked
 
     # ---- v0.7.81 美颜：剪映的「美颜」页在调色之前，这里同样排在链首，
     # 先抹掉皮肤细微纹理 / 提亮 / 上红润，后面的亮度对比曲线 LUT 再在干净底子上调。
