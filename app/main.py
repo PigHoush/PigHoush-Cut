@@ -11,6 +11,10 @@ from pathlib import Path
 
 
 def main() -> int:
+    if "--version" in sys.argv[1:]:
+        from app.engine.compositor import ENGINE_TAG
+        print(ENGINE_TAG)
+        return 0
     if "--selftest" in sys.argv[1:]:
         from app.selfcheck import format_report, run_checks
         items = run_checks()

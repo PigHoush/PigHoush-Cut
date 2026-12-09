@@ -791,6 +791,9 @@ class MainWindow(QMainWindow):
             act.triggered.connect(lambda _=False, n=name: self.set_shortcut_scheme(n))
         fmenu.addAction("快捷键一览（F1）").triggered.connect(self._show_shortcuts)
         fmenu.addAction("快捷键设置…（逐项改键）").triggered.connect(self._open_key_bindings)
+        fmenu.addSeparator()
+        # v0.8.6：以前界面上看不到版本号，出问题时没法报「你用的是哪一版」
+        fmenu.addAction("关于 PigHoush Cut…").triggered.connect(self._show_about)
         fmenu.aboutToShow.connect(self._refresh_cache_badge)
         filebtn.setMenu(fmenu)
         self.file_btn = filebtn
@@ -5570,6 +5573,30 @@ class MainWindow(QMainWindow):
         foot.addWidget(bb)
         outer.addLayout(foot)
         dlg.exec()
+
+    def _show_about(self):
+        """文件菜单 → 关于：版本号 / 运行时 / 工程缓存位置。
+
+        以前界面上没有任何版本入口，用户反馈问题只能靠猜是哪一版。
+        """
+        from ..engine.compositor import ENGINE_TAG as _tag
+        import platform as _plat
+        import sys as _sys
+        from PySide6 import __version__ as _qt
+        ver = str(_tag).lstrip("v")
+        text = (
+            f"<b>PigHoush Cut {ver}</b><br><br>"
+            f"本地原生视频剪辑器（Windows 桌面端）<br>"
+            f"Python {_sys.version.split()[0]} · Qt {_qt} · {_plat.machine()}<br><br>"
+            f"缓存目录：{getattr(self.comp, 'cache_dir', '—')}<br>"
+            f"工程格式：OTIO（JSON）"
+        )
+        box = QMessageBox(self)
+        box.setWindowTitle("关于 PigHoush Cut")
+        box.setTextFormat(Qt.RichText)
+        box.setText(text)
+        box.setStandardButtons(QMessageBox.Ok)
+        box.exec()
 
     def _show_shortcuts(self):
         """F1：快捷键一览（分组列出，键位对齐剪映习惯，本工具自定义的另标）"""
