@@ -28,6 +28,7 @@ from . import hsl7 as hsl7tool
 from . import wheels as wheelstool
 from . import curves as curvestool
 from . import huesat as huesattool
+from . import gradechain as gradetool
 from . import polymask as polytool
 from . import textmask as texttool
 from . import proxy as proxy_mod
@@ -60,7 +61,7 @@ def _set_project_fps(project) -> int:
 
 # 缓存键必须含引擎版本：滤镜链改了但模型字段没变时，若签名不含版本，
 # 会直接命中旧代理片 —— 实测加黑场转场后预览仍是旧的双段叠化画面。
-ENGINE_TAG = "v0.8.3"  # v0.8.3 美颜多脸：一帧最多 3 张脸各裁各叠（双人同框两个人都能磨皮）；v0.8.2 泛光在蒙版/缩放/调整层链上不再静默丢弃，退回光晕近似并由 UI 提示；v0.7.111 关窗不再被“未保存修改”模态框挂死（脚本/跑批走 PIGCUT_NO_CONFIRM，画面不变，仍按惯例升版）；v0.7.110 时间轴分割改成一条撤销（画面不变，仍按惯例升版）；v0.7.109 特效加泛光（真 bloom，split→screen）；v0.7.108 转场加故障抖动 / 缩放·轻推 / 缩放·冲击，特效加扫描线 / 光晕；v0.7.107 转场加圆形扩散 / 中心展开 / 斜擦×2，特效加颗粒 / 色差 / 马赛克 / 旧胶片；v0.7.106 播放器轮询播放 33ms/暂停 150ms（画面不变，仍按惯例升版）；v0.7.105 调色后接 gradfun 去 8bit 台阶；v0.7.104 美颜追脸扩到变速/裁剪/翻转
+ENGINE_TAG = "v0.8.4"  # v0.8.4 调色四张 33³ LUT 合成一张（曲线/色轮/七色 HSL/色相饱和度，预览 33³ 导出 65³），链里少三次 8bit 往返与插值；v0.8.3 美颜多脸：一帧最多 3 张脸各裁各叠（双人同框两个人都能磨皮）；v0.8.2 泛光在蒙版/缩放/调整层链上不再静默丢弃，退回光晕近似并由 UI 提示；v0.7.111 关窗不再被“未保存修改”模态框挂死（脚本/跑批走 PIGCUT_NO_CONFIRM，画面不变，仍按惯例升版）；v0.7.110 时间轴分割改成一条撤销（画面不变，仍按惯例升版）；v0.7.109 特效加泛光（真 bloom，split→screen）；v0.7.108 转场加故障抖动 / 缩放·轻推 / 缩放·冲击，特效加扫描线 / 光晕；v0.7.107 转场加圆形扩散 / 中心展开 / 斜擦×2，特效加颗粒 / 色差 / 马赛克 / 旧胶片；v0.7.106 播放器轮询播放 33ms/暂停 150ms（画面不变，仍按惯例升版）；v0.7.105 调色后接 gradfun 去 8bit 台阶；v0.7.104 美颜追脸扩到变速/裁剪/翻转
 
 
 def _sigjson(obj) -> str:
@@ -662,7 +663,8 @@ def _lut_kf_steps(c, prop: str, render, var: str) -> list[str]:
     return ["format=rgb24"] + body
 
 
-def _grade_steps(c, root=None, off: int = 0, beauty_full: bool = True) -> list[str]:
+def _grade_steps(c, root=None, off: int = 0, beauty_full: bool = True,
+                 grade_size: int = 65) -> list[str]:
     """调色页的参数 → lavfi。全中性时返回空表，不往链里塞无用节点。
     亮度上限压到 ±0.30：eq 的 brightness 是全画面加常数，1.0 会直接全白。
 
@@ -773,6 +775,20 @@ def _grade_steps(c, root=None, off: int = 0, beauty_full: bool = True) -> list[s
                    f"rr={m[0]:.4f}:rg={m[1]:.4f}:rb={m[2]:.4f}:"
                    f"gr={m[3]:.4f}:gg={m[4]:.4f}:gb={m[5]:.4f}:"
                    f"br={m[6]:.4f}:bg={m[7]:.4f}:bb={m[8]:.4f}")
+    # v0.8.4 调色 LUT 合并：曲线 / 色轮 / 七色 HSL / 色相饱和度 四步都是逐像素点运算，
+    # 先合成一张 65³，链里只挂一条 lut3d。原来四张 33³ 串联、中间夹四次 format=rgb24，
+    # 一条调色要过 4 次 8bit 量化 + 4 次四面体插值，暗部渐变会出台阶（靠 gradfun 遮）。
+    # 顺序与原链一致（curves → wheels → hsl7 → huesat），观感不变，只是少了三次往返。
+    # 带关键帧时四步各自按段切换，合并会与段边界打架，先回落旧的四条路径；
+    # PIGCUT_GRADE_SPLIT=1 可强制走旧路径做对照。
+    lut_kf = any(kf.get(k) for k in
+                 ("lut_curves", "lut_wheels", "lut_hsl7", "lut_huesat"))
+    if not lut_kf and os.environ.get("PIGCUT_GRADE_SPLIT", "") != "1":
+        gpath = gradetool.render(c, root, size=grade_size)
+        if gpath:
+            out.append("format=rgb24")
+            out.append(f"lut3d={gradetool.filter_arg(gpath)}:interp=tetrahedral")
+            return out
     # v0.7.56 四点曲线：RGB 主曲线 + 单通道，各烘一张 LUT。排在色轮之前
     # （曲线定影调、色轮定分区色彩，剪映里也是「先调曲线再拧色轮」的直觉）
     cv = getattr(c, "curves", None)
@@ -2024,7 +2040,10 @@ class Compositor(QObject):
                                    crop=_crop_box(c),
                                    flip_h=bool(c.flip_h), flip_v=bool(c.flip_v),
                                    geom_ok=not (v2_zoom or dyn_scale))
-                g_steps = _grade_steps(c, self.root, off, beauty_full=bf_plan is None)
+                # 预览用 33³（烘表约 0.7s，比旧四张串烘的 1.0s 还快）；导出才用 65³
+                # ——两侧参数一致，只是采样密度不同，和代理预览同一个口径。
+                g_steps = _grade_steps(c, self.root, off, beauty_full=bf_plan is None,
+                                       grade_size=33)
                 steps += g_steps
                 # v0.7.105 调色去台阶：eq / 色温 / 色轮 / LUT 都在 8bit 平面上做，
                 # 对比/饱和一推，渐变天空和暗部就被压成一级一级的平台（实测
