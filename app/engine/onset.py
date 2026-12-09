@@ -25,6 +25,7 @@ from pathlib import Path
 
 import numpy as np
 from PySide6.QtCore import QThread, Signal
+from ..proc import tool as _tool_path   # v0.8.11：唯一的 ffmpeg/ffprobe 定位
 from ..roots import ROOT  # noqa: E402  —— 打包后根目录由 exe 位置决定
 
 SR = 22050        # 解码采样率；踩点只要 11 kHz 以下的信息，22.05 k 够且不吃内存
@@ -50,18 +51,11 @@ class BeatError(RuntimeError):
 
 
 def _ff() -> str:
-    """ffmpeg 定位：PIGCUT_FFMPEG 环境变量 → PATH → 工程内 runtime\ffmpeg\bin → 常见安装路径。"""
-    exe = os.environ.get("PIGCUT_FFMPEG") or shutil.which("ffmpeg")
-    if exe and Path(exe).exists():
-        return exe
-    root = ROOT
-    for p in (root / "runtime" / "ffmpeg" / "bin" / "ffmpeg.exe",
-              root / "runtime" / "ffmpeg" / "bin" / "ffmpeg",
-              r"C:\ffmpeg\bin\ffmpeg.exe",
-              "/usr/bin/ffmpeg"):
-        if Path(p).exists():
-            return p
-    raise BeatError("找不到 ffmpeg（PATH 里没有）")
+    """ffmpeg 定位（v0.8.11 起统一走 app.proc.tool）。"""
+    try:
+        return _tool_path("ffmpeg")
+    except RuntimeError as e:
+        raise BeatError(str(e))
 
 
 def _no_window() -> dict:
