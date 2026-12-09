@@ -8,7 +8,8 @@ from __future__ import annotations
 import json
 import math
 
-from PySide6.QtCore import QByteArray, QMimeData, QPoint, QPointF, QRect, QSize, Qt, Signal
+from PySide6.QtCore import (QByteArray, QMimeData, QPoint, QPointF, QRect, QSettings, QSize,
+                            Qt, Signal)
 from PySide6.QtGui import (QColor, QDrag, QFont, QFontMetrics, QPainter, QPainterPath,
                            QPixmap, QPolygonF)
 from PySide6.QtWidgets import (QApplication, QFrame, QGridLayout, QInputDialog, QLabel,
@@ -31,6 +32,27 @@ NON_GROUP = "\x00none"
 # 多级文件夹的分隔符（v0.7.88）：`院景/内景` = 院景 下的 内景
 SEP = "/"
 BASKET_SUFFIX = ".pigfav.json"
+# v0.8.2 空文件夹（还没装素材的分组）全局落盘：存 QSettings，换工程 / 重启都还在
+FOLDERS_KEY = "medialib/extra_folders"
+
+
+def load_extra_folders() -> set[str]:
+    try:
+        raw = QSettings("PigHoush", "PigHoushCut").value(FOLDERS_KEY, "") or ""
+        data = json.loads(str(raw)) if raw else []
+    except Exception:                  # noqa: BLE001 坏数据一律当没有，别让启动挂掉
+        return set()
+    return {p for p in (clean_path(str(x)) for x in data) if p}
+
+
+def save_extra_folders(paths) -> None:
+    try:
+        QSettings("PigHoush", "PigHoushCut").setValue(
+            FOLDERS_KEY,
+            json.dumps(sorted(p for p in (clean_path(str(x)) for x in paths) if p),
+                       ensure_ascii=False))
+    except Exception:                  # noqa: BLE001 QSettings 写失败不该拦住建文件夹
+        pass
 
 
 def clean_path(name: str) -> str:
@@ -326,7 +348,7 @@ class MediaLibrary(QWidget):
         self.group = ""                 # "" 全部 / NON_GROUP 未分组 / 组名
         self._cards: list[MediaCard] = []
         self._current: MediaCard | None = None
-        self.extra_folders: set[str] = set()   # v0.7.88 还没装素材的空文件夹
+        self.extra_folders: set[str] = load_extra_folders()   # v0.7.88 建的空文件夹；v0.8.2 落盘
 
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
@@ -450,10 +472,14 @@ class MediaLibrary(QWidget):
         return [(p, d, path_leaf(p)) for p, d in tree_order(raw)]
 
     def add_folder(self, path: str) -> str:
-        """建一个空文件夹（有素材后才是实体）；返回清洗后的路径（v0.7.88）"""
+        """建一个空文件夹（有素材后才是实体）；返回清洗后的路径（v0.7.88）
+
+        v0.8.2：建完立刻写 QSettings，重启后空文件夹还在（不再随会话消失）。
+        """
         p = clean_path(path)
         if p:
             self.extra_folders.add(p)
+            save_extra_folders(self.extra_folders)
         return p
 
     def toggle_fav(self, it: MediaItem) -> bool:
