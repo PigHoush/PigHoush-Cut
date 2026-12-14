@@ -4762,6 +4762,13 @@ class MainWindow(QMainWindow):
         self.tb_snap = tbtn("吸附", "自动吸附：拖动时吸附片段边缘 / 播放头 / 标记点", 44,
                             True, True)
         bl.addWidget(self.tb_snap)
+        # v0.8.22 播放头跟随：播放时时间轴要不要自动滚。默认开（跟以前一样），
+        # 关掉后红线照走、视口不动——拉远看全局、或对着某一段反复看时不会被拽走。
+        _f_on = bool(QSettings("PigHoush", "PigHoushCut").value("ui/follow_playhead", True, type=bool))
+        self.tb_follow = tbtn("跟随", "播放头跟随：播放时时间轴自动滚到红线位置（关掉后视口不动）",
+                              52, True, _f_on)
+        self._follow_on = _f_on        # view 在后面的 _timeline 尾部才建，先记着
+        bl.addWidget(self.tb_follow)
 
         # v0.8.21 「工具」▾：收拢一次性低频动作。原来 24 个控件挤在一条 50px 的条里，
         # 找按钮全靠记位置；现在常按的留在条上，其余进这个菜单。
@@ -4790,6 +4797,7 @@ class MainWindow(QMainWindow):
         self.tb_link.toggled.connect(lambda on: self._set_link(on))
         self.tb_magnet.toggled.connect(self._toolbar_magnet)
         self.tb_snap.toggled.connect(self._toolbar_snap)
+        self.tb_follow.toggled.connect(self._toolbar_follow)
         self.tb_reverse.clicked.connect(
             lambda: self._toolbar_toggle_flag("reverse", "倒放"))
         self.tb_mirror.clicked.connect(
@@ -4841,6 +4849,8 @@ class MainWindow(QMainWindow):
         self._seq_sync()                 # v0.7.84：初始工程的时间线列表
 
         self.view = TimelineView(self.project)
+        # v0.8.22 播放头跟随（工具栏「跟随」）——按钮先建、view 后建，这里把状态交过去
+        self.view.follow_enabled = bool(getattr(self, "_follow_on", True))
         lay.addWidget(self.view, 1)
 
         self.view.playheadChanged.connect(self._on_playhead)
@@ -5148,6 +5158,12 @@ class MainWindow(QMainWindow):
     def _toolbar_snap(self, on: bool):
         self.view.snap_enabled = bool(on)
         self._on_status(f"自动吸附 · {'开' if on else '关'}")
+
+    def _toolbar_follow(self, on: bool):
+        """v0.8.22：播放头跟随开关，状态存盘（下次开还照上次）"""
+        self.view.follow_enabled = bool(on)
+        QSettings("PigHoush", "PigHoushCut").setValue("ui/follow_playhead", bool(on))
+        self._on_status(f"播放头跟随 · {'开' if on else '关'}")
 
     def _zoom_step(self, delta: int):
         self.zoom.setValue(max(self.zoom.minimum(),

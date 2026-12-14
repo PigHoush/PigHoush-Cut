@@ -2,6 +2,31 @@
 
 按版本倒序。每条都带实测数字，不做「已优化」这类空话。
 
+### v0.8.22 · 播放头跟随加上开关（2026-12-14）
+
+用户原话：「鼠标的红线跟随没有一个开关」。以前播放时 `follow_playhead()` 无条件把视口往红线那边推，
+想看全局、或者对着某一小段反复看时，每播几秒就被拽走一次，没法停在原地。
+
+改法很短：
+
+- `TimelineView.follow_enabled`（默认 True，行为跟以前完全一致），`follow_playhead()` 开头就判，
+  关掉直接返回——红线照常按帧画、时间码照常走，动的只是视口。
+- 时间轴条上「吸附」右边加一个「跟随」开关（52 px，checkable），状态写 QSettings
+  `ui/follow_playhead`，下次开窗口照上次。
+- `MainWindow._toolbar_follow()` 负责落盘 + 状态栏提示「播放头跟随 · 开 / 关」。
+
+踩到一处顺序坑：`_timeline()` 里工具栏先建、`self.view = TimelineView(...)` 在函数尾部才建，
+所以按钮创建时直接 `self.view.follow_enabled = ...` 会 AttributeError。改成先存 `self._follow_on`，
+建完 view 再交过去。
+
+验收：`tools\_verify_follow_v0822.py` **13/13 PASS**——默认勾上且 view 同步；放大到 400 px/s 后
+播放头跳到 8 s，开着时 `scroll_x 0 → 1872`（红线进视野），关掉时 `scroll_x` 保持 0、红线坐标
+照常算到 3300（在视口外，只是不滚）；关掉后关窗重开仍是关（QSettings 存的是 false），再点回来
+恢复开并存回 true。截图 `docs\screenshots\v0822_follow_on.png`（视口 00:04–00:08，红线在右）
+与 `v0822_follow_off.png`（视口仍在 00:00，红线跑出画面）。回归 `_smoke_basicedit` 61/61、
+`_smoke_keyscheme` 30/30、`_verify_layout_v0821` 25/25、`_smoke_insert_v0820` 13/13、
+`_smoke_canvas_ui` 19/19。`ENGINE_TAG` 升 `v0.8.22`。
+
 ### v0.8.21 · 版式整治（B 批）：属性页分四页签 + 三栏可拖 + 工具条收口（2026-12-14）
 
 用户原话是「UI 界面功能排版有些混乱、有点赶鸭子上架」。这一版只动版式，不碰渲染链。

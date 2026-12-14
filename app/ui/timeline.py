@@ -193,6 +193,9 @@ class TimelineView(QWidget):
         self._scrub_click = False           # v0.7.85 点轨道 / 点片段时的定位收尾标记
         self._seek_click_head = None        # v0.7.85 点击定位出来的播放头（本次拖动不拿它吸附）
         self.magnet_enabled = True          # 主轨磁吸：主视频 / 人声轨删除后自动合拢空隙
+        # v0.8.22 播放头跟随：播放 / 推进时时间轴要不要自动滚，用户可关。
+        # 关掉后红线照样走、只是视口不动（拉远看全局 / 对着某段反复看时更稳）。
+        self.follow_enabled = True
         self._over_row: int | None = None    # 跨轨拖动时的目标轨行（None=留在原轨）
         # 整组移动（P2 #22）：多选一起拖
         self._group: list[Clip] = []
@@ -3533,7 +3536,12 @@ class TimelineView(QWidget):
         self.update()
 
     def follow_playhead(self):
-        """播放时让红线保持在视口内：越过右侧留白就整页跟着走。"""
+        """播放时让红线保持在视口内：越过右侧留白就整页跟着走。
+
+        v0.8.22：受 `follow_enabled` 控制，关掉后视口不动（红线自己会画）。
+        """
+        if not self.follow_enabled:
+            return
         x = self.frame_to_x(self.playhead)
         lo, hi = self.scroll_x, self.scroll_x + self.canvas_w
         if x < lo + 70:
