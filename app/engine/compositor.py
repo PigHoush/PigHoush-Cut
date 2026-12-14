@@ -63,7 +63,7 @@ def _set_project_fps(project) -> int:
 
 # 缓存键必须含引擎版本：滤镜链改了但模型字段没变时，若签名不含版本，
 # 会直接命中旧代理片 —— 实测加黑场转场后预览仍是旧的双段叠化画面。
-ENGINE_TAG = "v0.8.18"  # v0.8.18 边渲边播：首段渲好就开播，剩下的段渲完往 mpv 播放列表里续挂（loadfile append-play），播放头按"段起点表"换算回工程绝对时间，拖到没渲到的位置先记着、渲好自动跳过去；顺带修三处真 BUG：libmpv 不认 command("playlist-pos")（-4）改走属性、边渲边播时忙提示会藏掉 mpv 子窗把画面弄黑、config.num() 把合法 0 当没填（preview_height=0 等一律失效）；v0.8.17 预览档提速：出口按 config.json `preview_height`（默认 720，0=画布原尺寸）压一次 scale，编码改走 `preview_nvenc`（默认开，探测不到 h264_nvenc 自动退回 libx264 veryfast crf20）；still（证据图/封面/缩略图）与导出一律不受影响，导出仍 libx264 slow / hevc；签名与分段签名都带上输出尺寸与编码器，改配置即失效旧缓存；v0.8.16 缓存清理不再删自己的报告：MISC_KEEP 加 selftest.txt / gui-smoke.png / gui-smoke.log / cache-clean.log（固定名、覆盖不累积，但 misc 天数为 0 会被顺手清掉）；v0.8.15 撤销栈深度收进 config.json：`undo_depth`（默认 200，夹 20–5000，env PIGCUT_UNDO_DEPTH 可覆盖），两个 UndoStack 创建点都读它，坏值/空值不崩；tools\_smoke_undo_depth.py 15 项；v0.8.14 画布/背景改动进撤销栈：set_canvas 用 BatchCommand 包 canvas_w/canvas_h（原来直接改属性、Ctrl+Z 撤不回），背景填充/颜色/模糊同样一条撤销；undo/redo 按 _look_sig 判断要不要重建预览并提示；新增 tools\_smoke_canvas_ui.py（19 项 UI 层覆盖），引擎侧 _smoke_canvas.py 23 项复跑；v0.8.13 基座·C 缓存治理：KINDS 从 6 类补到 11 类 + 未归类 misc，盘点/徽标改整目录实算（原来只认 145.9 MB 而实际 3439 MB），清完再对 lut/preview 按个数收口（保最新 50/3 个），新增 python -m app.main --clean-cache（--dry-run/--all/--days/--max-mb/--keys），实测 4396 文件 3439 MB → 262.7 MB；v0.8.12 基座·D：参数收进根目录 config.json（ffmpeg / gui-smoke / selftest 输出 / 日志目录，环境变量优先），--selftest 与 --gui-smoke 默认不再往工程根和盘根写文件，无扩展名的抓图路径自动补 .png；v0.8.11 基座·A：ffmpeg/ffprobe 定位收敛到 app.proc.tool 一处（工程内 runtime\ffmpeg\bin 自带 9.0.2，PATH 里没有也能跑），onset/speakers/sync/ai_jobs/selfcheck 全部改走它；v0.8.10 导入只做 ffprobe、缩略图后台补（6 个文件主线程 3.7 s → 0.88 s）；v0.8.9 导入/暂停弹黑窗与预览慢：外部进程统一无窗、时间轴暂停不再重渲静帧、单段无效果直接播源片；v0.8.8 色温改 mired 等感知、曝光细调更灵敏；v0.8.7 关于/--version；v0.8.6 调色关键帧合并 LUT：一帧最多 3 张脸各裁各叠（双人同框两个人都能磨皮）；v0.8.2 泛光在蒙版/缩放/调整层链上不再静默丢弃，退回光晕近似并由 UI 提示；v0.7.111 关窗不再被“未保存修改”模态框挂死（脚本/跑批走 PIGCUT_NO_CONFIRM，画面不变，仍按惯例升版）；v0.7.110 时间轴分割改成一条撤销（画面不变，仍按惯例升版）；v0.7.109 特效加泛光（真 bloom，split→screen）；v0.7.108 转场加故障抖动 / 缩放·轻推 / 缩放·冲击，特效加扫描线 / 光晕；v0.7.107 转场加圆形扩散 / 中心展开 / 斜擦×2，特效加颗粒 / 色差 / 马赛克 / 旧胶片；v0.7.106 播放器轮询播放 33ms/暂停 150ms（画面不变，仍按惯例升版）；v0.7.105 调色后接 gradfun 去 8bit 台阶；v0.7.104 美颜追脸扩到变速/裁剪/翻转
+ENGINE_TAG = "v0.8.19"  # v0.8.19 切点贴网格：cut_points 改成第 k 刀从 k×seg 起算，淡入淡出避让只挪这一刀、挪完回网格不再顺推累积（以前一次避让会把后面所有切点带歪 15 帧，片尾追加/中段小改都连带把后面分段缓存全判失效）；v0.8.18 边渲边播：首段渲好就开播，剩下的段渲完往 mpv 播放列表里续挂（loadfile append-play），播放头按"段起点表"换算回工程绝对时间，拖到没渲到的位置先记着、渲好自动跳过去；顺带修三处真 BUG：libmpv 不认 command("playlist-pos")（-4）改走属性、边渲边播时忙提示会藏掉 mpv 子窗把画面弄黑、config.num() 把合法 0 当没填（preview_height=0 等一律失效）；v0.8.17 预览档提速：出口按 config.json `preview_height`（默认 720，0=画布原尺寸）压一次 scale，编码改走 `preview_nvenc`（默认开，探测不到 h264_nvenc 自动退回 libx264 veryfast crf20）；still（证据图/封面/缩略图）与导出一律不受影响，导出仍 libx264 slow / hevc；签名与分段签名都带上输出尺寸与编码器，改配置即失效旧缓存；v0.8.16 缓存清理不再删自己的报告：MISC_KEEP 加 selftest.txt / gui-smoke.png / gui-smoke.log / cache-clean.log（固定名、覆盖不累积，但 misc 天数为 0 会被顺手清掉）；v0.8.15 撤销栈深度收进 config.json：`undo_depth`（默认 200，夹 20–5000，env PIGCUT_UNDO_DEPTH 可覆盖），两个 UndoStack 创建点都读它，坏值/空值不崩；tools\_smoke_undo_depth.py 15 项；v0.8.14 画布/背景改动进撤销栈：set_canvas 用 BatchCommand 包 canvas_w/canvas_h（原来直接改属性、Ctrl+Z 撤不回），背景填充/颜色/模糊同样一条撤销；undo/redo 按 _look_sig 判断要不要重建预览并提示；新增 tools\_smoke_canvas_ui.py（19 项 UI 层覆盖），引擎侧 _smoke_canvas.py 23 项复跑；v0.8.13 基座·C 缓存治理：KINDS 从 6 类补到 11 类 + 未归类 misc，盘点/徽标改整目录实算（原来只认 145.9 MB 而实际 3439 MB），清完再对 lut/preview 按个数收口（保最新 50/3 个），新增 python -m app.main --clean-cache（--dry-run/--all/--days/--max-mb/--keys），实测 4396 文件 3439 MB → 262.7 MB；v0.8.12 基座·D：参数收进根目录 config.json（ffmpeg / gui-smoke / selftest 输出 / 日志目录，环境变量优先），--selftest 与 --gui-smoke 默认不再往工程根和盘根写文件，无扩展名的抓图路径自动补 .png；v0.8.11 基座·A：ffmpeg/ffprobe 定位收敛到 app.proc.tool 一处（工程内 runtime\ffmpeg\bin 自带 9.0.2，PATH 里没有也能跑），onset/speakers/sync/ai_jobs/selfcheck 全部改走它；v0.8.10 导入只做 ffprobe、缩略图后台补（6 个文件主线程 3.7 s → 0.88 s）；v0.8.9 导入/暂停弹黑窗与预览慢：外部进程统一无窗、时间轴暂停不再重渲静帧、单段无效果直接播源片；v0.8.8 色温改 mired 等感知、曝光细调更灵敏；v0.8.7 关于/--version；v0.8.6 调色关键帧合并 LUT：一帧最多 3 张脸各裁各叠（双人同框两个人都能磨皮）；v0.8.2 泛光在蒙版/缩放/调整层链上不再静默丢弃，退回光晕近似并由 UI 提示；v0.7.111 关窗不再被“未保存修改”模态框挂死（脚本/跑批走 PIGCUT_NO_CONFIRM，画面不变，仍按惯例升版）；v0.7.110 时间轴分割改成一条撤销（画面不变，仍按惯例升版）；v0.7.109 特效加泛光（真 bloom，split→screen）；v0.7.108 转场加故障抖动 / 缩放·轻推 / 缩放·冲击，特效加扫描线 / 光晕；v0.7.107 转场加圆形扩散 / 中心展开 / 斜擦×2，特效加颗粒 / 色差 / 马赛克 / 旧胶片；v0.7.106 播放器轮询播放 33ms/暂停 150ms（画面不变，仍按惯例升版）；v0.7.105 调色后接 gradfun 去 8bit 台阶；v0.7.104 美颜追脸扩到变速/裁剪/翻转
 
 
 def _sigjson(obj) -> str:
@@ -1771,12 +1771,22 @@ class Compositor(QObject):
         return spans
 
     def cut_points(self, project, seg: int = SEG_FRAMES) -> list[int]:
-        """每 seg 帧一个切点，逐点避让淡入淡出窗口。返回 [0, ..., total]。"""
+        """每 seg 帧一个切点，逐点避让淡入淡出窗口。返回 [0, ..., total]。
+
+        v0.8.19：切点改成**贴着理想网格走**（第 k 刀 = k×seg），避让只挪这一刀、
+        挪完不累积。以前是 `t = cuts[-1] + seg` 顺推，某一刀为躲 fade 窗口往后
+        挪 15 帧，后面每一刀都跟着挪 —— 实测 68.8 s 工程从第 6 段起全部 +15 帧，
+        于是「片尾追加一段素材」「只改中段一个参数」这类改动会连带把后面所有
+        分段缓存判成失效（区间变了 → 段签名变了），白重渲。
+        """
         total = max(1, int(project.duration))
         spans = self._fade_spans(project)
         cuts = [0]
-        t = seg
-        while t < total:
+        k = 1
+        while True:
+            t = k * seg               # 理想网格：每刀都从网格起算，不跟着上一刀漂
+            if t >= total:
+                break
             for _ in range(8):        # 最多躲八次，防某些片段淡出窗口首尾相接时死循环
                 hit = [b for (a, b) in spans if a <= t < b]
                 if not hit:
@@ -1784,11 +1794,11 @@ class Compositor(QObject):
                 t = max(hit)
             if t >= total:
                 break
-            if t - cuts[-1] < 8:      # 躲出来只剩个碎块，并进上一块
-                t = cuts[-1] + seg
+            if t - cuts[-1] < 8:      # 躲出来只剩个碎块：这一刀不要，下一刀仍回网格
+                k += 1
                 continue
             cuts.append(t)
-            t = cuts[-1] + seg
+            k += 1
         if len(cuts) > 1 and total - cuts[-1] < 8:
             cuts.pop()                # 末尾小尾巴并进最后一块
         cuts.append(total)
