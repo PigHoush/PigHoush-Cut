@@ -249,7 +249,8 @@ class Row(QWidget):
                  label_w: int = 0):
         super().__init__(parent)
         lay = QHBoxLayout(self)
-        lay.setContentsMargins(0, 0, 0, 0)
+        # v0.9：上下各留 3px，参数行从 26 拉到 32 左右，和设计图的疏密对齐
+        lay.setContentsMargins(0, 3, 0, 3)
         lay.setSpacing(8)
         nm = _name(name)
         if label_w:                      # v0.8.31：两列网格里给时间码腾宽度
@@ -855,7 +856,10 @@ class Card(QWidget):
         super().__init__(parent)
         self.setObjectName("InspectorSection")
         lay = QVBoxLayout(self)
-        lay.setContentsMargins(14, 12, 14, 12)
+        # v0.8.36：右边留 24 而不是 14。右栏是 QScrollArea，竖向滚动条一出现就吃掉
+        # 8px（实测视口 278 而内容宽 300），参数值「0 px」的尾巴正好被切在可视区外。
+        # 卡片右内边距补 10px，把数值挪进可视区，顺便不再贴着滚动条。
+        lay.setContentsMargins(14, 12, 24, 12)
         lay.setSpacing(8)
         self.title = QLabel(title)
         self.title.setObjectName("SectionTitle")

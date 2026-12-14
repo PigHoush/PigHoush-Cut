@@ -719,7 +719,8 @@ class MainWindow(QMainWindow):
 
         root_lay.addWidget(self._top_bar())
         root_lay.addWidget(self._body(), 1)
-        root_lay.addWidget(self._timeline())
+        # v0.9：时间轴也是一张卡片，和上面三栏对齐同一条 12px 页边
+        root_lay.addWidget(self._wrap_card(self._timeline(), 12, 0, 12, 10))
         root_lay.addWidget(self._status())
         # 启动自检崩溃残留：等窗口画完再弹，避免空白底上蹦对话框
         # （离屏截图 / 冒烟跑批用 PIGCUT_NO_RECOVER=1 跳过，别被上一轮的槽打断）
@@ -769,8 +770,8 @@ class MainWindow(QMainWindow):
         self.queue_btn.setProperty("busy", "false")
         self.queue_btn.clicked.connect(self.open_export_tasks)
         lay.addWidget(self.queue_btn)
-        filebtn = QPushButton("文件 ▾")
-        filebtn.setObjectName("ExportBtn")          # 与导出按钮同一套深色胶囊样式
+        filebtn = QPushButton("文件")
+        filebtn.setObjectName("FileBtn")            # 次级胶囊，别和「导出」抢主次
         fmenu = QMenu(filebtn)
         self._file_menu = fmenu
         fmenu.addAction("新建工程").triggered.connect(lambda: self.new_project())
@@ -848,7 +849,7 @@ class MainWindow(QMainWindow):
         self.file_btn = filebtn
         self._file_menu = fmenu
         lay.addWidget(filebtn)
-        exp = QPushButton("导出 ▾")
+        exp = QPushButton("导出")            # 菜单自带箭头，文字里不再叠一个 ▾
         exp.setObjectName("ExportBtn")
         menu = QMenu(exp)
         for job, (title, _prof) in PROFILES.items():
@@ -861,27 +862,57 @@ class MainWindow(QMainWindow):
         exp.setMenu(menu)
         self.exp_btn = exp
         lay.addWidget(exp)
+        # v0.8.34：顶栏右侧四件统一 32px 高、16px 圆角。
+        # 之前「代理」是 QLabel（垂直策略可拉伸），被 QHBoxLayout 拉满成 52px 高，
+        # 比旁边三个按钮大一圈；QSS 只写了 min-height 没封顶，光改样式治不住，
+        # 必须在代码里把四个控件的高度锁成同一个值。
+        for _w in (self.proxy_badge, self.queue_btn, filebtn, exp):
+            _w.setFixedHeight(32)
+            _w.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Fixed)
         self._mark_dirty(False)
         return bar
 
     # ---------- 主体 ----------
+    @staticmethod
+    def _wrap_card(w: QWidget, l: int = 0, t: int = 0, r: int = 0, b: int = 0,
+                   pad: int = 0) -> QWidget:
+        """把一块面板包成圆角卡片（v0.9 视觉改造第二批）。
+
+        做法：外层 QWidget 只负责留白，内层 QFrame#Card 负责底色/1px 描边/12px 圆角。
+        面板本体在 QSS 里改成透明，否则它自己的方角会把卡片圆角盖住。
+        pad 是卡片内侧再收一圈的边距，让内容不要贴到描边上。
+        """
+        wrap = QWidget()
+        wl = QVBoxLayout(wrap)
+        wl.setContentsMargins(l, t, r, b)
+        wl.setSpacing(0)
+        card = QFrame()
+        card.setObjectName("Card")
+        cl = QVBoxLayout(card)
+        cl.setContentsMargins(pad, pad, pad, pad)
+        cl.setSpacing(0)
+        cl.addWidget(w)
+        wl.addWidget(card)
+        return wrap
+
     def _body(self) -> QWidget:
         """三栏 + 两条可拖分隔（v0.8.21）。
 
         以前素材栏 288、检查器 322 都写死在面板里，窄屏时中间预览被挤，宽屏时
         两边又一直很窄。换成 QSplitter 后随手能拖，宽度存 QSettings，下次开就原样。
+        v0.9：三栏各包一张卡片，页边 12、栏间 12，分隔条做成透明空隙。
         """
         body = QWidget()
         lay = QHBoxLayout(body)
-        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setContentsMargins(12, 8, 12, 4)
         lay.setSpacing(0)
         self.split = QSplitter(Qt.Horizontal)
         self.split.setObjectName("BodySplit")
         self.split.setChildrenCollapsible(False)
-        self.split.setHandleWidth(4)
-        self.split.addWidget(self._left_panel())
-        self.split.addWidget(self._center_panel())
-        self.split.addWidget(self._right_panel())
+        self.split.setHandleWidth(12)
+        self.split.addWidget(self._wrap_card(self._left_panel(), pad=6))
+        self.split.addWidget(self._wrap_card(self._center_panel()))
+        self.split.addWidget(self._wrap_card(self._right_panel(), pad=6))
         self.split.setStretchFactor(0, 0)
         self.split.setStretchFactor(1, 1)      # 只有中间那栏跟着窗口长
         self.split.setStretchFactor(2, 0)
@@ -1277,15 +1308,31 @@ class MainWindow(QMainWindow):
         wl.addWidget(search)
         lay.addWidget(wrap)
 
-        imp = QPushButton("＋ 导入媒体 / 拖拽到此处")
-        imp.setObjectName("ImportBtn")
-        imp.setCursor(Qt.PointingHandCursor)
-        imp.clicked.connect(lambda: self._import_media())
-        self.import_btn = imp
+        # v0.9：导入区改成设计图那种大卡片（虚线边 + 大加号 + 两行说明），
+        # 原来是 40px 高的一条按钮，和高低错落的素材卡完全不成比例。
+        dz = QFrame()
+        dz.setObjectName("DropZone")
+        dz.setFixedHeight(150)
+        dz.setCursor(Qt.PointingHandCursor)
+        dz.setToolTip("导入媒体：视频 / 音频 / 图片 / 字幕（也可以直接把文件拖进窗口）")
+        dl = QVBoxLayout(dz)
+        dl.setContentsMargins(12, 20, 12, 20)
+        dl.setSpacing(8)
+        _plus = label("＋", "DropPlus")
+        _plus.setAlignment(Qt.AlignCenter)
+        dl.addWidget(_plus)
+        _cap = label("导入媒体 / 拖拽到此处", "DropCap")
+        _cap.setAlignment(Qt.AlignCenter)
+        dl.addWidget(_cap)
+        _sub = label("视频 · 音频 · 图片 · 字幕", "DropSub")
+        _sub.setAlignment(Qt.AlignCenter)
+        dl.addWidget(_sub)
+        dz.mousePressEvent = lambda _e: self._import_media()
+        self.import_btn = dz
         iw = QWidget()
         il = QHBoxLayout(iw)
         il.setContentsMargins(12, 0, 12, 10)
-        il.addWidget(imp)
+        il.addWidget(dz)
         lay.addWidget(iw)
 
         # 素材库工具行（v0.7.62）：排序 / 只看收藏 / 分组，对齐剪映素材区的排序与收藏夹
@@ -1295,7 +1342,7 @@ class MainWindow(QMainWindow):
         tl2.setSpacing(6)
         self.sort_box = QComboBox()
         self.sort_box.setObjectName("InspCombo")
-        self.sort_box.setFixedWidth(84)
+        self.sort_box.setFixedWidth(104)
         self.sort_box.setToolTip("素材排序")
         for _key, _label in SORTS:          # 变量名别叫 label：同作用域里有 label() 辅助函数
             self.sort_box.addItem(_label, _key)
@@ -1310,7 +1357,7 @@ class MainWindow(QMainWindow):
         tl2.addWidget(self.fav_btn)
         self.group_box = QComboBox()
         self.group_box.setObjectName("InspCombo")
-        self.group_box.setMinimumWidth(64)
+        self.group_box.setMinimumWidth(88)
         self.group_box.setMaximumWidth(140)
         self.group_box.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
         self.group_box.setToolTip("按文件夹筛选（右键卡片可改文件夹；父级含所有子级）")
@@ -4210,7 +4257,7 @@ class MainWindow(QMainWindow):
 
         stage_wrap = QWidget()
         sl = QVBoxLayout(stage_wrap)
-        sl.setContentsMargins(26, 18, 26, 8)
+        sl.setContentsMargins(16, 16, 16, 10)
         stage = PreviewStage()
         stage.setMinimumHeight(200)
         self.stage = stage
@@ -4325,7 +4372,13 @@ class MainWindow(QMainWindow):
         self.bar_pan.setObjectName("PlayBarPan")
         self.bar_pan.setFixedHeight(56)
         self.bar_pan.set_content(tr)
-        lay.addWidget(self.bar_pan)
+        # v0.9：播控整条包在卡片里，四周留白，做成设计图那种独立胶囊条
+        bar_wrap = QWidget()
+        bw = QVBoxLayout(bar_wrap)
+        bw.setContentsMargins(16, 0, 16, 14)
+        bw.setSpacing(0)
+        bw.addWidget(self.bar_pan)
+        lay.addWidget(bar_wrap)
         return p
 
     def _right_panel(self) -> QWidget:
@@ -4416,6 +4469,9 @@ class MainWindow(QMainWindow):
         self.insp_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.inspector.setAttribute(Qt.WA_StyledBackground, True)
         self.insp_scroll.setWidget(self.inspector)
+        # v0.8.36：QScrollArea 的最小宽不含竖向滚动条占位，内容按 300 排、视口只剩 278，
+        # 参数值右边被切掉一截（「0 px」只显示「0 p」）。这里把滚动条那 16px 补回去。
+        self.insp_scroll.setMinimumWidth(self.inspector.minimumWidth() + 16)
         # v0.7.60 调色页也上滚动：卡越加越多（示波器 + 调色 + HSL + 曲线 + 色相饱和度 + 色轮 + LUT + 预设），
         # 不滚就会把每张卡压扁到重叠。样式与属性页同一套，避免 qss 级联断开。
         self.grade_scroll = QScrollArea()
@@ -4816,6 +4872,9 @@ class MainWindow(QMainWindow):
         self.beat_btn.clicked.connect(self._auto_beats)
         self.tb_search = icon_btn(0xE721, 13, "聚焦左栏搜索框")
         bl.addWidget(self.tb_search)
+        # v0.9：左边是"编辑动作"，右边是"视图开关 + 缩放"。
+        # 中间加弹性空隙，两组不再挤成一长条（原来 20 多个图标平铺连到窗口边）
+        bl.addStretch(1)
         self.tb_magnet = tbtn("磁吸", "主轨磁吸：删除主视频 / 人声片段后自动合拢空隙", 44,
                               True, True)
         bl.addWidget(self.tb_magnet)
@@ -4865,7 +4924,6 @@ class MainWindow(QMainWindow):
         self.tb_rotate.clicked.connect(self._toolbar_rotate)
         self.tb_crop.clicked.connect(self._toolbar_crop)
 
-        bl.addStretch(1)
         # 缩放组固定在工具条最右端（剪映同款）：窗口变窄时滚轮横滑的是左边那排按钮，
         # 缩放永远看得见，不会跟着滚出去
         self.tl_zoom_box = QWidget()
@@ -4887,11 +4945,10 @@ class MainWindow(QMainWindow):
         self.zoom_out.clicked.connect(lambda: self._zoom_step(-12))
         self.zoom_in.clicked.connect(lambda: self._zoom_step(12))
         self.zoom_fit.clicked.connect(self._zoom_fit)
-        bl.addWidget(vline())
+        # v0.9：帧率/吸附状态和时间码原来挤在工具条最右端，和内缩控件抢位置，
+        # 现在挪到窗口底部状态栏（和设计图一致），工具条只留操作。
         self.tl_stat = label(f"{getattr(self.project, 'fps', 25)} fps · 帧对齐 · 吸附 8px", "TlNote")
-        bl.addWidget(self.tl_stat)
         self.tl_timecode = label("00:00:00:00", "TlNote")
-        bl.addWidget(self.tl_timecode)
         # v0.7.58 可缩放：这行按钮加起来 ~1400px，直接放布局里窗口就缩不下去。
         # 套一层横向滚动容器，最小宽度交给 viewport，滚轮横滑看后面的按钮。
         self.tl_bar = bar
@@ -7466,6 +7523,11 @@ class MainWindow(QMainWindow):
         lay.addWidget(label("● 时间轴可拖拽 · Ctrl+Z 撤销", "StatusOk"))
         lay.addWidget(label("U2 时间轴 · PySide6 6.12", "StatusText"))
         lay.addStretch(1)
+        # v0.9：帧率/吸附状态 + 播放时间码从时间线工具条挪到这里，右侧顺序：时码 → 状态 → 工程规格
+        if getattr(self, "tl_timecode", None) is not None:
+            lay.addWidget(self.tl_timecode)
+        if getattr(self, "tl_stat", None) is not None:
+            lay.addWidget(self.tl_stat)
         self.fmt_label = label("工程：1920×1080 · 25fps · 立体声 48kHz", "StatusText")
         lay.addWidget(self.fmt_label)
         return bar

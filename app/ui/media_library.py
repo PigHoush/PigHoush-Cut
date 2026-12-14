@@ -20,11 +20,19 @@ from PySide6.QtWidgets import (QApplication, QFrame, QGridLayout, QInputDialog, 
 from ..model.media import MEDIA_MIME, MediaItem, fmt_dur
 from .palette import P
 
-CARD_W = 84
-THUMB_H = 47
-CARD_H = 66
-COLS = 3
-GAP = 6
+CARD_W = 84           # 兜底宽度（老截图/单测按这个尺寸断言）
+THUMB_H = 50          # 兜底缩略图高
+CARD_H = 76           # 兜底整卡高
+COLS = 3              # 兜底列数；实际按面板宽度算（见 _grid_metrics）
+GAP = 8               # v0.8.35：6 → 8，卡片之间留出缝
+CARD_R = 10           # 卡片圆角
+THUMB_R = 8           # 缩略图圆角
+# v0.8.35：卡片宽度跟着栏宽走。原来死定 84×66，左栏 288 时三列挤成一条、
+# 缩略图只有 47 高，看不清拍的是什么；拖窄到 220 又直接裁边。
+# 现在按可用宽度挑 1–4 列，卡片在 96–150 之间取整，缩略图按 16:9 长。
+CARD_MIN_W = 96
+CARD_MAX_W = 150
+NAME_H = 26           # 名称行高度（字 9 + 上下留白）
 
 # 排序档（v0.7.62）：key → 显示名。added = 导入顺序（新导入在前）
 SORTS = [("added", "导入顺序"), ("name", "名称"), ("dur", "时长")]
@@ -131,12 +139,16 @@ class MediaCard(QFrame):
     favToggled = Signal(object)         # 点右上角星标
     menuRequested = Signal(object, object)   # 右键 (MediaItem, 全局点)
 
-    def __init__(self, item: MediaItem, parent=None):
+    def __init__(self, item: MediaItem, parent=None, width: int = 0):
         super().__init__(parent)
         self.item = item
         self.selected = False
         self.hover = False
-        self.setFixedSize(CARD_W, CARD_H)
+        # v0.8.35：宽度由素材库按栏宽算好传进来；0 = 用兜底常量（单测/老脚本）
+        self.cw = int(width) if width else CARD_W
+        self.th = THUMB_H if not width else max(38, int(round(self.cw * 9 / 16)))
+        self.ch = self.th + 3 + NAME_H if width else CARD_H
+        self.setFixedSize(self.cw, self.ch)
         self.setCursor(Qt.PointingHandCursor)
         self.setContextMenuPolicy(Qt.DefaultContextMenu)
         self._refresh_tip()
@@ -145,7 +157,7 @@ class MediaCard(QFrame):
         self._manual_drag = False
         self._pix = QPixmap(str(item.thumb)) if item.thumb else QPixmap()
         if not self._pix.isNull():
-            self._pix = self._pix.scaled(CARD_W * 2, THUMB_H * 2, Qt.KeepAspectRatioByExpanding,
+            self._pix = self._pix.scaled(self.cw * 2, self.th * 2, Qt.KeepAspectRatioByExpanding,
                                          Qt.SmoothTransformation)
 
     # ---- 拖到时间轴 ----
@@ -157,7 +169,7 @@ class MediaCard(QFrame):
         if pix.isNull():
             return False
         self.item.thumb = Path(str(path))
-        self._pix = pix.scaled(CARD_W * 2, THUMB_H * 2, Qt.KeepAspectRatioByExpanding,
+        self._pix = pix.scaled(self.cw * 2, self.th * 2, Qt.KeepAspectRatioByExpanding,
                                Qt.SmoothTransformation)
         self.update()
         return True
@@ -194,7 +206,7 @@ class MediaCard(QFrame):
         drag = QDrag(self)
         drag.setMimeData(self.drag_mime())
         if not self._pix.isNull():
-            drag.setPixmap(self._pix.scaled(CARD_W, THUMB_H, Qt.KeepAspectRatioByExpanding,
+            drag.setPixmap(self._pix.scaled(self.cw, self.th, Qt.KeepAspectRatioByExpanding,
                                             Qt.SmoothTransformation))
             drag.setHotSpot(self.rect().center())
         self._dragging = True
@@ -285,12 +297,12 @@ class MediaCard(QFrame):
             bg = QColor(P["card_bg"])
         p.setPen(Qt.NoPen)
         p.setBrush(bg)
-        p.drawRoundedRect(r, 6, 6)
+        p.drawRoundedRect(r, CARD_R, CARD_R)
 
         # 缩略图（圆角裁切）
-        tr = QRect(r.x() + 3, r.y() + 3, r.width() - 6, THUMB_H)
+        tr = QRect(r.x() + 3, r.y() + 3, r.width() - 6, self.th)
         path = QPainterPath()
-        path.addRoundedRect(tr, 4, 4)
+        path.addRoundedRect(tr, THUMB_R, THUMB_R)
         p.setClipPath(path)
         if not self._pix.isNull():
             p.drawPixmap(tr.x(), tr.y(), tr.width(), tr.height(),
@@ -303,19 +315,20 @@ class MediaCard(QFrame):
         f = QFont("Microsoft YaHei UI", 7)
         p.setFont(f)
         fm = QFontMetrics(f)
-        wd = fm.horizontalAdvance(txt) + 8
-        badge = QRect(tr.right() - wd - 1, tr.bottom() - 13, wd, 12)
+        wd = fm.horizontalAdvance(txt) + 10
+        badge = QRect(tr.right() - wd - 3, tr.bottom() - 15, wd, 13)
         p.setClipping(False)
         p.setPen(Qt.NoPen)
-        p.setBrush(QColor(0, 0, 0, 190))
-        p.drawRoundedRect(badge, 3, 3)
-        p.setPen(QColor(P["text"]))
+        p.setBrush(QColor(0, 0, 0, 195))
+        p.drawRoundedRect(badge, 5, 5)
+        # 角标底色两套主题都是半透明黑，字必须恒白（浅色主题下曾用 #1E2530，糊成一团）
+        p.setPen(QColor("#FFFFFF"))
         p.drawText(badge, Qt.AlignCenter, txt)
 
         # 名称
-        name_r = QRect(r.x() + 4, tr.bottom() + 3, r.width() - 8, CARD_H - THUMB_H - 6)
+        name_r = QRect(r.x() + 5, tr.bottom() + 5, r.width() - 10, self.ch - self.th - 8)
         p.setPen(QColor(P["text"]))
-        f2 = QFont("Microsoft YaHei UI", 8)
+        f2 = QFont("Microsoft YaHei UI", 9)
         p.setFont(f2)
         p.drawText(name_r, Qt.AlignLeft | Qt.AlignVCenter,
                    QFontMetrics(f2).elidedText(self.item.tag or self.item.name,
@@ -325,7 +338,7 @@ class MediaCard(QFrame):
         if self.selected or self.hover:
             p.setBrush(Qt.NoBrush)
             p.setPen(QColor(P["accent"] if self.selected else P["card_line"]))
-            p.drawRoundedRect(r, 6, 6)
+            p.drawRoundedRect(r, CARD_R, CARD_R)
 
         # 星标（v0.7.62）：收藏亮黄，未收藏只在 hover 时露淡色轮廓
         if self.item.fav or self.hover:
@@ -378,7 +391,7 @@ class MediaLibrary(QWidget):
         self.holder = QWidget()
         self.holder.setObjectName("MediaHolder")
         self.grid = QGridLayout(self.holder)
-        self.grid.setContentsMargins(12, 4, 12, 12)
+        self.grid.setContentsMargins(10, 4, 10, 10)
         self.grid.setHorizontalSpacing(GAP)
         self.grid.setVerticalSpacing(GAP)
         self.grid.setAlignment(Qt.AlignTop | Qt.AlignLeft)
@@ -654,15 +667,16 @@ class MediaLibrary(QWidget):
         self._current = None
 
         shown = self._sorted([it for it in self.items if self._match(it)])
+        cols, card_w = self._grid_metrics()
         for i, it in enumerate(shown):
-            c = MediaCard(it)
+            c = MediaCard(it, width=card_w)
             c.clicked.connect(self._on_click)
             c.activated.connect(self._on_activate)
             c.dragMove.connect(self.mediaDragMove)
             c.dragDrop.connect(self.mediaDragDrop)
             c.favToggled.connect(self.toggle_fav)
             c.menuRequested.connect(self._on_card_menu)
-            self.grid.addWidget(c, i // COLS, i % COLS)
+            self.grid.addWidget(c, i // cols, i % cols)
             self._cards.append(c)
 
         # 排序 / 收藏 / 分组刷新后保住原选中项
@@ -717,6 +731,56 @@ class MediaLibrary(QWidget):
 
     def current_item(self) -> MediaItem | None:
         return self._current.item if self._current else None
+
+    # ---- 栅格尺寸自适应（v0.8.35） ----
+    def _avail_w(self) -> int:
+        vw = 0
+        try:
+            vw = self.scroll.viewport().width()
+        except Exception:               # noqa: BLE001 构造期还没 widget 时兜底
+            vw = 0
+        if vw <= 0:
+            vw = self.width()
+        return max(0, vw - 20)           # 左右各 10 的格边距
+
+    def _cols(self) -> int:
+        return self._grid_metrics()[0]
+
+    def _grid_metrics(self) -> tuple[int, int]:
+        """按可用宽度挑列数与卡片宽度。
+
+        左栏默认 288（扣掉滚动条 ≈ 268 可用），最窄能拖到 220。
+        目标卡片宽度 130 左右（缩略图 16:9 才看得清拍的是什么），
+        夹在 96–150 之间，列数上限 4。
+        """
+        avail = self._avail_w()
+        cols = max(1, min(4, int(round(avail / 130.0))))
+        w = (avail - GAP * (cols - 1)) // max(1, cols)
+        if w < CARD_MIN_W:
+            # 太窄就少一列，别硬塞
+            if cols > 1:
+                cols -= 1
+                w = (avail - GAP * (cols - 1)) // max(1, cols)
+            w = max(CARD_MIN_W, w)
+        w = min(CARD_MAX_W, w)
+        return cols, int(w)
+
+    def resizeEvent(self, e):
+        super().resizeEvent(e)
+        key = self._grid_metrics()
+        if key == getattr(self, "_grid_now", None):
+            return
+        self._grid_now = key
+        # 拖动分栏时 resize 是连续的，攒一下再重排，避免每像素重建一遍卡片
+        t = getattr(self, "_relayout_timer", None)
+        if t is None:
+            from PySide6.QtCore import QTimer
+            t = QTimer(self)
+            t.setSingleShot(True)
+            t.setInterval(80)
+            t.timeout.connect(self.rebuild)
+            self._relayout_timer = t
+        t.start()
 
     def sizeHint(self) -> QSize:
         return QSize(264, 400)

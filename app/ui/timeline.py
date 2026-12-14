@@ -41,7 +41,7 @@ FADE_HANDLE_W = 9            # v0.7.65 淡入淡出拖柄命中宽（居中在�
 GAIN_HIT = 3                 # v0.7.65 音量线命中半径（px，只对音频轨）
 GAIN_MIN_DB, GAIN_MAX_DB = -24.0, 12.0
 GAIN_TOP_PCT = 0.10          # +12dB 落在片段顶部 10% 处（0dB 因此避开垂直中线）
-HEAD_W = 100
+HEAD_W = 124
 SCROLL_H = 12
 EDGE_PX = 6
 SNAP_PX = 8
@@ -72,38 +72,30 @@ def _kind_group(kind: str) -> str:
     return kind
 
 
-# 自绘部分原来写死深色值；浅色主题按这张表换成浅底/深字（深色主题原样返回）
-_TL_LIGHT = {
-    "#0C1117": "#FFFFFF", "#0E141D": "#F7FBFE", "#0B1016": "#FFFFFF",
-    "#1B2532": "#D6E7F4", "#16202C": "#D6E7F4", "#0B1019": "#F2F7FC",
-    "#2A3B52": "#BBD9F0", "#223043": "#C9DFF3", "#3C4E66": "#5E7A94",
-    "#6FDAFF": "#4E9BE8", "#BFA8FF": "#7C63D6", "#35D0BA": "#4E9BE8",
-    "#F0A64A": "#D98026", "#FFFFFF": "#2F4356", "#54657C": "#7E95A9",
-    "#E9F3FF": "#2F4356", "#CFE8FF": "#2F4356", "#9FB6D0": "#4E6E8C",
-    "#CDD6E4": "#2F4356",
-}
-_TL_LIGHT_RGBA = {
-    (111, 218, 255, 72): (78, 155, 232, 72),
-    (20, 22, 26, 210): (47, 67, 86, 210),
-    (255, 255, 255, 200): (47, 67, 86, 200),
-    (0, 0, 0, 190): (120, 140, 160, 160),
-    (0, 0, 0, 96): (120, 140, 160, 80),
-    (255, 255, 255, 18): (47, 67, 86, 22),
-}
+# v0.8.35：浅色映射表已并进 palette.py（P["tl_map"] / P["tl_map_rgba"] /
+# P["track_colors"]），换肤只改一处；这里只留取色函数。
+# 片段圆角：原来 4px 偏硬，47px 高的轨道里看着像色块，收到 6px 才有"卡片"感。
+_CLIP_R = 6
+
+
+def _tc(kind: str) -> tuple[str, str]:
+    """轨道配色：主题给了覆盖表就用（浅色柔和版），否则用项目里的深色常量。"""
+    from . import palette as pal
+    table = pal.P.get("track_colors") or TRACK_COLORS
+    return table.get(kind, TRACK_COLORS[kind])
 
 
 def _c(hexv: str) -> QColor:
-    """按当前主题取自绘颜色：深色原值，浅色走映射表。"""
+    """按当前主题取自绘颜色：深色原值（映射表为空），浅色走映射表。"""
     from . import palette as pal
-    if pal.THEME == "light":
-        return QColor(_TL_LIGHT.get(hexv.upper(), hexv))
-    return QColor(hexv)
+    m = pal.P.get("tl_map") or {}
+    return QColor(m.get(hexv.upper(), hexv))
 
 
 def _c4(r: int, g: int, b: int, a: int = 255) -> QColor:
     from . import palette as pal
-    if pal.THEME == "light":
-        r, g, b, a = _TL_LIGHT_RGBA.get((r, g, b, a), (r, g, b, a))
+    m = pal.P.get("tl_map_rgba") or {}
+    r, g, b, a = m.get((r, g, b, a), (r, g, b, a))
     return QColor(r, g, b, a)
 
 
@@ -939,19 +931,21 @@ class TimelineView(QWidget):
         for i, tr in enumerate(rows):
             y = self.row_top(i)
             row_h = self.row_height(i)
-            bg, fg = TRACK_COLORS[tr.kind]
-            # 标签
-            r = QRect(8, y + 8, 26, 16)
+            bg, fg = _tc(tr.kind)
+            # 标签：v0.9 改成胶囊（圆角 = 半高），字加粗一号，和设计图的轨道标签一致
+            r = QRect(10, y + (row_h - 20) // 2, 32, 20)
             p.setPen(Qt.NoPen)
             p.setBrush(QColor(bg))
-            p.drawRoundedRect(r, 4, 4)
+            p.drawRoundedRect(r, 10, 10)
+            p.setFont(QFont("Microsoft YaHei UI", 9, QFont.DemiBold))
             p.setPen(QColor(fg))
             p.drawText(r, Qt.AlignCenter, tr.tag)
             # 名称（右侧留出 24px 给三个小开关：眼睛 / 喇叭 / 锁）
             p.setPen(_c("#FFFFFF" if not tr.hidden else "#54657C"))
             p.setFont(QFont("Microsoft YaHei UI", 9))
-            name_w = HEAD_W - 38 - 24
-            p.drawText(QRect(38, y + 8, name_w, 16), Qt.AlignVCenter | Qt.AlignLeft,
+            name_w = HEAD_W - 50 - 26
+            p.drawText(QRect(50, y + (row_h - 20) // 2, name_w, 20),
+                       Qt.AlignVCenter | Qt.AlignLeft,
                        QFontMetrics(p.font()).elidedText(tr.name, Qt.ElideRight, name_w))
 
             # 三个自绘开关竖排在右缘：眼睛（隐藏）/ 喇叭（静音）/ 锁。
@@ -1096,17 +1090,22 @@ class TimelineView(QWidget):
         return v
 
     def _fill_of(self, kind: str) -> QColor:
-        c = self._fill_cache.get(kind)
+        # v0.9：缓存键带上主题，运行中切深浅色时不会留着上一套的轨道色
+        from . import palette as pal
+        key = (kind, pal.THEME)
+        c = self._fill_cache.get(key)
         if c is None:
-            c = QColor(TRACK_COLORS[kind][0])
-            self._fill_cache[kind] = c
+            c = QColor(_tc(kind)[0])
+            self._fill_cache[key] = c
         return c
 
     def _fg_of(self, kind: str) -> QColor:
-        c = self._fg_cache.get(kind)
+        from . import palette as pal
+        key = (kind, pal.THEME)
+        c = self._fg_cache.get(key)
         if c is None:
-            c = QColor(TRACK_COLORS[kind][1])
-            self._fg_cache[kind] = c
+            c = QColor(_tc(kind)[1])
+            self._fg_cache[key] = c
         return c
 
     def _row_of(self, clip: Clip) -> int:
@@ -1189,29 +1188,53 @@ class TimelineView(QWidget):
             p.drawEllipse(QPointF(fx, y), 3.2, 3.2)
 
     def _paint_clip(self, p: QPainter, c: Clip, row: int, r: QRect):
-        bg, fg = TRACK_COLORS[c.track]
+        """片段外层：先按圆角裁一刀，再交给 _paint_clip_body 画内容。
+
+        v0.8.35：原来只有底色那块是圆角，铺上去的胶片缩略图、音量线、静音斜纹
+        全是方的，一有素材就把四个角重新涂成直角，圆角等于白设。
+        统一裁一刀后，里面画什么都不可能漏出圆角外。
+        """
+        if r.width() < 2 or r.height() < 2:
+            return
+        p.save()
+        path = QPainterPath()
+        path.addRoundedRect(QRectF(r), _CLIP_R, _CLIP_R)
+        p.setClipPath(path, Qt.IntersectClip)
+        try:
+            self._paint_clip_body(p, c, row, r)
+        finally:
+            p.restore()
+
+    def _paint_clip_body(self, p: QPainter, c: Clip, row: int, r: QRect):
+        bg, fg = _tc(c.track)
         selected = c.id in self.selection
 
         p.setPen(Qt.NoPen)
         p.setBrush(self._fill_of(c.track))
-        p.drawRoundedRect(r, 4, 4)
+        p.drawRoundedRect(r, _CLIP_R, _CLIP_R)
+        # v0.8.35：1px 内描边。片段底色和轨道底色挨得近时边界是糊的，
+        # 描一圈 30/255 的白（浅色主题自动映射成深灰）就分得清了。
+        p.setBrush(Qt.NoBrush)
+        p.setPen(QPen(_c4(255, 255, 255, 30), 1))
+        p.drawRoundedRect(r.adjusted(0, 0, -1, -1), _CLIP_R, _CLIP_R)
+        p.setPen(Qt.NoPen)
 
         # 视频 / 画中画轨铺胶片缩略图：不缩放也能一眼看出这段拍的是什么
         # 极窄片段也给 1 格（原来 >12px 才画，缩短到 1 秒内会整段变纯色）
         if c.track in ("video", "overlay") and r.width() > 4:
             self._paint_film(p, c, r)
 
-        if r.width() > 10:
+        if r.width() > 16:
             p.setBrush(self._hl)
-            p.drawRoundedRect(QRect(r.x() + 1, r.y() + 1, max(0, r.width() - 2), 2), 1, 1)
+            # 顶部高光要内缩进圆角里，不然会把两个上角"切平"
+            p.drawRoundedRect(QRect(r.x() + 6, r.y() + 1, max(0, r.width() - 12), 2), 1, 1)
 
         if selected:
             p.setPen(QPen(_c("#6FDAFF"), 2))
             p.setBrush(Qt.NoBrush)
-            p.drawRoundedRect(r.adjusted(1, 1, -1, -1), 4, 4)
-            p.setBrush(_c("#E9F3FF"))
-            p.drawRect(r.x() + 1, r.y() + 1, 3, r.height() - 2)
-            p.drawRect(r.right() - 3, r.y() + 1, 3, r.height() - 2)
+            p.drawRoundedRect(r.adjusted(1, 1, -1, -1), _CLIP_R - 1, _CLIP_R - 1)
+            # v0.8.35：删掉左右两条 3px 实心竖条。它们是旧版"拖拽把手"的遗留，
+            # 画在矩形边上会把圆角的两端盖成直角，选中框看着像贴了创可贴。
 
         if r.width() > 34:
             p.setPen(self._fg_of(c.track))
@@ -1282,7 +1305,7 @@ class TimelineView(QWidget):
         if gid and not selected:
             p.setPen(QPen(QColor(140, 220, 170, 175), 1, Qt.DashLine))
             p.setBrush(Qt.NoBrush)
-            p.drawRoundedRect(r.adjusted(1, 1, -1, -1), 4, 4)
+            p.drawRoundedRect(r.adjusted(1, 1, -1, -1), _CLIP_R, _CLIP_R)
 
         # 关键帧：片段底部一排琥珀菱形，按各属性的相对帧画（同帧多个只画一个）
         if c.kf and r.width() > 20:
@@ -1308,7 +1331,7 @@ class TimelineView(QWidget):
         if getattr(c, "disabled", False):
             p.setPen(Qt.NoPen)
             p.setBrush(QColor(12, 14, 18, 150))
-            p.drawRoundedRect(r, 4, 4)
+            p.drawRoundedRect(r, _CLIP_R, _CLIP_R)
             p.save()
             p.setClipRect(r)
             p.setPen(QPen(QColor(255, 255, 255, 30), 1))
@@ -1344,7 +1367,7 @@ class TimelineView(QWidget):
             x = r.center().x() - iw // 2
             p.save()
             path = QPainterPath()
-            path.addRoundedRect(QRectF(r.adjusted(1, 1, -1, -1)), 3, 3)
+            path.addRoundedRect(QRectF(r.adjusted(1, 1, -1, -1)), _CLIP_R - 1, _CLIP_R - 1)
             p.setClipPath(path)
             p.setRenderHint(QPainter.SmoothPixmapTransform, True)
             p.drawPixmap(QRect(x, r.y() + 1, iw, inner_h), pm)
@@ -1361,7 +1384,7 @@ class TimelineView(QWidget):
             return
         p.setRenderHint(QPainter.SmoothPixmapTransform, True)
         clip = QPainterPath()
-        clip.addRoundedRect(QRectF(r.adjusted(1, 1, -1, -1)), 3, 3)
+        clip.addRoundedRect(QRectF(r.adjusted(1, 1, -1, -1)), _CLIP_R - 1, _CLIP_R - 1)
         p.save()
         p.setClipPath(clip)
         while x < right:
