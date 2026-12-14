@@ -837,7 +837,8 @@ class MainWindow(QMainWindow):
             act.setCheckable(True)
             act.setChecked(name == self._scheme)
             act.triggered.connect(lambda _=False, n=name: self.set_shortcut_scheme(n))
-        fmenu.addAction("快捷键一览（F1）").triggered.connect(self._show_shortcuts)
+        fmenu.addAction("搜索功能…（F1）").triggered.connect(self._open_palette)
+        fmenu.addAction("快捷键一览（Shift+F1）").triggered.connect(self._show_shortcuts)
         fmenu.addAction("快捷键设置…（逐项改键）").triggered.connect(self._open_key_bindings)
         fmenu.addSeparator()
         # v0.8.6：以前界面上看不到版本号，出问题时没法报「你用的是哪一版」
@@ -4985,7 +4986,8 @@ class MainWindow(QMainWindow):
         add("save_as", lambda: self.save_project(as_new=True))
         add("export", self._open_export_settings)
         add("fullscreen", self._toggle_fullscreen)
-        add("help", self._show_shortcuts)
+        add("search", self._open_palette)      # v0.8.26 F1 / Ctrl+K 全局搜索
+        add("help", self._show_shortcuts)      # v0.8.26 一览挪到 Shift+F1
         add("play", self._space_toggle)
         # P2 #24：J/K/L 由 keyPressEvent 处理（不用 QShortcut，避免抢掉搜索框里的字母）
         sc = QShortcut(QKeySequence("Esc"), self,
@@ -5946,6 +5948,19 @@ class MainWindow(QMainWindow):
         box.setStandardButtons(QMessageBox.Ok)
         box.exec()
 
+    def _open_palette(self):
+        """F1 / Ctrl+K：全局搜索。命令直接从现有菜单里现收，不另维护一份清单。"""
+        from . import command_palette
+        old = getattr(self, "_palette", None)
+        if old is not None:
+            try:
+                old.close()
+            except RuntimeError:          # 已被 Qt 回收
+                pass
+        self._palette = command_palette.Palette(self, command_palette.collect(self))
+        self._palette.show_for(self)
+        return self._palette
+
     def _show_shortcuts(self):
         """F1：快捷键一览（分组列出，键位对齐剪映习惯，本工具自定义的另标）"""
         from PySide6.QtWidgets import (QDialog, QDialogButtonBox, QGridLayout,
@@ -5982,7 +5997,8 @@ class MainWindow(QMainWindow):
                 ("+ / -", "时间轴放大 / 缩小（1.25× / 0.8×）"),
                 ("F11", "全屏 / 退出全屏"),
                 ("Esc", "退出全屏"),
-                ("F1", "打开本快捷键一览"),
+                ("F1 / Ctrl+K", "全局搜索（输入功能名直接跳过去）"),
+                ("Shift+F1", "打开本快捷键一览"),
             ]),
             ("工程 / 导出", [
                 ("Ctrl+N", "新建工程"),

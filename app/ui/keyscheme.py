@@ -28,7 +28,10 @@ COMMON = {
     "save_as": ["Ctrl+Shift+S"],
     "export": ["Ctrl+E"],
     "fullscreen": ["F11"],
-    "help": ["F1"],
+    # v0.8.26：F1 给全局搜索（找功能比看表高频），快捷键一览挪到 Shift+F1。
+    # 两个都在「快捷键设置」里可改回来。
+    "search": ["F1", "Ctrl+K"],
+    "help": ["Shift+F1"],
     "play": ["Space"],
     "marker": ["M"],
     # v0.7.65 复制到播放头（剪映 Ctrl+D）
@@ -92,6 +95,7 @@ ACTIONS = {
     "save_as": ("工程", "另存为"),
     "export": ("工程", "导出参数面板"),
     "fullscreen": ("视图", "全屏"),
+    "search": ("视图", "全局搜索（功能名跳转）"),
     "help": ("视图", "快捷键一览"),
 }
 
