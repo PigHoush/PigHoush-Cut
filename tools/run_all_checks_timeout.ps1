@@ -19,6 +19,14 @@ $env:PYTHONPATH = $Root
 $env:PATH = "C:\Users\Lemonkalily\Tools\ffmpeg-9.0.2\bin;" + $env:PATH
 $cases = Get-ChildItem (Join-Path $Root "tools") -Filter "*.py" |
     Where-Object { $_.Name -match "^_(smoke|test)_" } | Sort-Object Name
+# 2026-12-14：跑批前先把公用样片补齐。runtime/cache 会被 --clean-cache 清空，
+# 一清完 _smoke_export / _smoke_tmpl / _smoke_kf / _smoke_smart_track 就整片变红，
+# 看上去像产品坏了，其实只是素材没了。_make_fixtures.py 按用例实际读取的规格重建。
+$mk = Join-Path $Root "tools\_make_fixtures.py"
+if (Test-Path $mk) {
+    Write-Host "补齐回归素材…" -ForegroundColor Cyan
+    & $py $mk *> (Join-Path $out "_fixtures.log")
+}
 $i = 0
 foreach ($c in $cases) {
     $i++
