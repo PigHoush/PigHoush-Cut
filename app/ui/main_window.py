@@ -5413,11 +5413,27 @@ class MainWindow(QMainWindow):
             self._stream_played = False
             self._stream_pending = None
             self._comp_stream = True
+            self._stream_frame0 = int(getattr(self.view, "playhead", 0))
+            self._stream_autoplay = self._stream_should_play()
             self.comp.start(self.project, stream=True,
                             from_frame=int(getattr(self.view, "playhead", 0)))
         else:
             self._comp_stream = False
             self.comp.start(self.project)
+
+    def _stream_should_play(self) -> bool:
+        """这次「边渲边播」渲好第一段后要不要自动开播。
+
+        v0.8.27：以前是一律 play()。合成模式下本来停在某一帧、只是改了句字幕或
+        调了个色，渲好后播放头会从那一帧一路跑到片尾 —— 用户要的是"看看这一帧
+        改成什么样"，不是要放片。现在只有两种情况自动播：
+          1) 本来就在播（改前改后都在放，别打断）；
+          2) 还没进合成模式（插入素材 / 刚进合成，A2 的"拖入即播"场景）。
+        """
+        if str(getattr(self, "_pmode", "")) != "timeline":
+            return True
+        p = getattr(getattr(self, "stage", None), "player", None)
+        return bool(p is not None and not getattr(p, "paused", True))
 
     def _seg_of_path(self, path: str):
         segs = self._stream_segs or self.comp.plan(self.project)
@@ -5449,12 +5465,18 @@ class MainWindow(QMainWindow):
             self._comp_then = None       # 已经在播了，finished 时不要再起播一次
             self.stage._look_clip = None
             self._sync_drag_target()
-            p.play()
-            self.play_btn.setEnabled(True)
             self._comp_stats = (sum(1 for s in (self._stream_segs or []) if s["hit"]),
                                 len(self._stream_segs or []))
             st = self._comp_stats
-            self._on_status(f"边渲边看 · 已就绪 {st[0]}/{st[1]} 段，后台继续渲")
+            if getattr(self, "_stream_autoplay", True):
+                p.play()
+                self.play_btn.setEnabled(True)
+                self._on_status(f"边渲边看 · 已就绪 {st[0]}/{st[1]} 段，后台继续渲")
+                return
+            # 停着改参数的情况：画面就停在这一帧，别自己往前跑
+            p.pause()
+            self.play_btn.setEnabled(True)
+            self._on_status(f"预览已更新 · 已就绪 {st[0]}/{st[1]} 段，后台继续渲")
             return
         p.append(path, base)
         pend = self._stream_pending
