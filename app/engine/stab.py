@@ -19,7 +19,7 @@ from pathlib import Path
 from PySide6.QtCore import QThread, Signal
 
 from ..io.probe import display_rotation
-from ..proc import run as _run      # 无控制台黑窗
+from ..proc import run as _proc_run, tool as _tool   # 无控制台黑窗 + 唯一 ffmpeg 定位
 from ..roots import ROOT  # noqa: E402  —— 打包后根目录由 exe 位置决定
 
 CACHE = ROOT / "runtime" / "cache" / "stab"
@@ -255,11 +255,19 @@ def render_stab(src: str, out: str | None = None, preset: str = DEFAULT_PRESET,
 
 
 def probe_size(path: str) -> tuple[int, int, float]:
-    """读缓存的实际尺寸与时长（ffprobe），失败返回 (0,0,0)。"""
+    """读缓存的实际尺寸与时长（ffprobe），失败返回 (0,0,0)。
+
+    v0.8.29：这里原来调 `_run(...)`，而本文件第 151 行又定义了同名的
+    `_run(cmd, total_s, lo, hi, ...)`（跑 ffmpeg 记进度那条）—— 模块级重名把
+    `proc.run` 覆盖掉了，于是每次调用都 TypeError 被 except 吞成 (0,0,0)。
+    表现是 region_px() 永远返回 None：用户在预览里拖的防抖框被静默丢掉，
+    整段按全画面防抖。现在子进程入口改叫 `_proc_run`，并且用 `tool()` 定位
+    ffprobe（PATH 里没有 ffmpeg 时也能用）。
+    """
     import json
     try:
-        r = _run(
-            ["ffprobe", "-v", "error", "-select_streams", "v:0",
+        r = _proc_run(
+            [_tool("ffprobe"), "-v", "error", "-select_streams", "v:0",
              "-show_entries", "stream=width,height:format=duration", "-of", "json",
              str(path)], capture_output=True, text=True, timeout=20)
         d = json.loads(r.stdout or "{}")

@@ -23,6 +23,13 @@ $cases = Get-ChildItem (Join-Path $Root "tools") -Filter "*.py" |
 # 一清完 _smoke_export / _smoke_tmpl / _smoke_kf / _smoke_smart_track 就整片变红，
 # 看上去像产品坏了，其实只是素材没了。_make_fixtures.py 按用例实际读取的规格重建。
 $mk = Join-Path $Root "tools\_make_fixtures.py"
+# 2026-12-14：_diag_vocals/sample_60_30.wav 必须从「有对白的成片」里截，
+# 不设 PIGCUT_SAMPLE 时 _make_fixtures 会跳过它，_smoke_v0780 就整份红。
+# 这里在样片存在时自动带上，脚本可以反复跑。
+$sample = "C:\Users\Lemonkalily\Desktop\AI项目文件\AI短剧项目\成片\无字幕\20(无字幕).mp4"
+if ((Test-Path -LiteralPath $sample) -and -not $env:PIGCUT_SAMPLE) {
+    $env:PIGCUT_SAMPLE = $sample
+}
 if (Test-Path $mk) {
     Write-Host "补齐回归素材…" -ForegroundColor Cyan
     & $py $mk *> (Join-Path $out "_fixtures.log")
