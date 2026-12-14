@@ -5460,8 +5460,52 @@ class MainWindow(QMainWindow):
             p.seek_abs(pend)
             self._stream_pending = None
 
-    def _player_seek(self, sec: float):
-        """时间轴模式下的 seek：分段播放要按工程绝对时间找段，没渲到的先记着。"""
+    SEEK_MIN_GAP = max(0.0, float(os.environ.get("PIGCUT_SEEK_GAP_MS", "40")) / 1000.0)
+    # ^ v0.8.23：拖动时两次 seek 的最小间隔（25 次/秒）。PIGCUT_SEEK_GAP_MS=0 可关掉节流对比。
+    #   实测 40ms：每条拖动事件 0.67ms（原来 4.41ms），画面最多落后红线 80ms（不到两帧）。
+
+    def _player_seek(self, sec: float, force: bool = False):
+        """时间轴模式下的 seek：分段播放要按工程绝对时间找段，没渲到的先记着。
+
+        v0.8.23：加节流。mpv 的 seek 命令是在 GUI 线程里同步发的，实测每次阻塞
+        4~8 ms；拖播放头时鼠标事件 16 ms 一波，全发下去主线程就被 seek 占满
+        （60 步实测每条事件 4.41 ms、峰值 12.7 ms，红线开始掉队）。这里只保证
+        "最新目标"：拖动中（self._seeking）距上次下发不足 SEEK_MIN_GAP 就攒着，
+        由定时器补发；松手时 force=True 立刻落最后一帧。非拖动场景（点标尺、
+        按方向键）不节流。节流后每条事件 0.67 ms。
+        """
+        p = getattr(getattr(self, "stage", None), "player", None)
+        if p is None or not p.ready:
+            return
+        self._seek_want = float(sec)
+        if self.SEEK_MIN_GAP <= 0:          # 关掉节流（对比/排障用）
+            self._seek_last = time.monotonic()
+            self._do_player_seek(float(sec))
+            return
+        now = time.monotonic()
+        if (not force and getattr(self, "_seeking", False)
+                and now - getattr(self, "_seek_last", 0.0) < self.SEEK_MIN_GAP):
+            if getattr(self, "_seek_timer", None) is None:
+                self._seek_timer = QTimer(self)
+                self._seek_timer.setSingleShot(True)
+                self._seek_timer.timeout.connect(self._flush_seek)
+            left = int(max(5.0, (self.SEEK_MIN_GAP - (now - self._seek_last)) * 1000))
+            self._seek_timer.start(left)
+            return
+        if getattr(self, "_seek_timer", None) is not None:
+            self._seek_timer.stop()
+        self._seek_last = now
+        self._do_player_seek(float(sec))
+
+    def _flush_seek(self):
+        """把节流攒下的最后一个目标补发（定时器到点 / 松手时调用）。"""
+        want = getattr(self, "_seek_want", None)
+        if want is None:
+            return
+        self._seek_last = time.monotonic()
+        self._do_player_seek(want)
+
+    def _do_player_seek(self, sec: float):
         p = getattr(getattr(self, "stage", None), "player", None)
         if p is None or not p.ready:
             return
@@ -6632,6 +6676,7 @@ class MainWindow(QMainWindow):
 
     def _on_seek_release(self):
         self._seeking = False
+        self._flush_seek()              # v0.8.23：节流攒下的最后一帧立刻落地
         p = getattr(self.stage, "player", None)
         if self._seek_was_playing and p and p.ready:
             p.play()
@@ -6647,6 +6692,7 @@ class MainWindow(QMainWindow):
 
     def _on_scrub_end(self):
         self._seeking = False
+        self._flush_seek()              # v0.8.23：松手先落到最终帧，再决定续播
         p = getattr(self.stage, "player", None)
         if getattr(self, "_scrub_was_playing", False) and p and p.ready:
             p.play()
