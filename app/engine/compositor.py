@@ -63,7 +63,7 @@ def _set_project_fps(project) -> int:
 
 # 缓存键必须含引擎版本：滤镜链改了但模型字段没变时，若签名不含版本，
 # 会直接命中旧代理片 —— 实测加黑场转场后预览仍是旧的双段叠化画面。
-ENGINE_TAG = "v0.8.19"  # v0.8.19 切点贴网格：cut_points 改成第 k 刀从 k×seg 起算，淡入淡出避让只挪这一刀、挪完回网格不再顺推累积（以前一次避让会把后面所有切点带歪 15 帧，片尾追加/中段小改都连带把后面分段缓存全判失效）；v0.8.18 边渲边播：首段渲好就开播，剩下的段渲完往 mpv 播放列表里续挂（loadfile append-play），播放头按"段起点表"换算回工程绝对时间，拖到没渲到的位置先记着、渲好自动跳过去；顺带修三处真 BUG：libmpv 不认 command("playlist-pos")（-4）改走属性、边渲边播时忙提示会藏掉 mpv 子窗把画面弄黑、config.num() 把合法 0 当没填（preview_height=0 等一律失效）；v0.8.17 预览档提速：出口按 config.json `preview_height`（默认 720，0=画布原尺寸）压一次 scale，编码改走 `preview_nvenc`（默认开，探测不到 h264_nvenc 自动退回 libx264 veryfast crf20）；still（证据图/封面/缩略图）与导出一律不受影响，导出仍 libx264 slow / hevc；签名与分段签名都带上输出尺寸与编码器，改配置即失效旧缓存；v0.8.16 缓存清理不再删自己的报告：MISC_KEEP 加 selftest.txt / gui-smoke.png / gui-smoke.log / cache-clean.log（固定名、覆盖不累积，但 misc 天数为 0 会被顺手清掉）；v0.8.15 撤销栈深度收进 config.json：`undo_depth`（默认 200，夹 20–5000，env PIGCUT_UNDO_DEPTH 可覆盖），两个 UndoStack 创建点都读它，坏值/空值不崩；tools\_smoke_undo_depth.py 15 项；v0.8.14 画布/背景改动进撤销栈：set_canvas 用 BatchCommand 包 canvas_w/canvas_h（原来直接改属性、Ctrl+Z 撤不回），背景填充/颜色/模糊同样一条撤销；undo/redo 按 _look_sig 判断要不要重建预览并提示；新增 tools\_smoke_canvas_ui.py（19 项 UI 层覆盖），引擎侧 _smoke_canvas.py 23 项复跑；v0.8.13 基座·C 缓存治理：KINDS 从 6 类补到 11 类 + 未归类 misc，盘点/徽标改整目录实算（原来只认 145.9 MB 而实际 3439 MB），清完再对 lut/preview 按个数收口（保最新 50/3 个），新增 python -m app.main --clean-cache（--dry-run/--all/--days/--max-mb/--keys），实测 4396 文件 3439 MB → 262.7 MB；v0.8.12 基座·D：参数收进根目录 config.json（ffmpeg / gui-smoke / selftest 输出 / 日志目录，环境变量优先），--selftest 与 --gui-smoke 默认不再往工程根和盘根写文件，无扩展名的抓图路径自动补 .png；v0.8.11 基座·A：ffmpeg/ffprobe 定位收敛到 app.proc.tool 一处（工程内 runtime\ffmpeg\bin 自带 9.0.2，PATH 里没有也能跑），onset/speakers/sync/ai_jobs/selfcheck 全部改走它；v0.8.10 导入只做 ffprobe、缩略图后台补（6 个文件主线程 3.7 s → 0.88 s）；v0.8.9 导入/暂停弹黑窗与预览慢：外部进程统一无窗、时间轴暂停不再重渲静帧、单段无效果直接播源片；v0.8.8 色温改 mired 等感知、曝光细调更灵敏；v0.8.7 关于/--version；v0.8.6 调色关键帧合并 LUT：一帧最多 3 张脸各裁各叠（双人同框两个人都能磨皮）；v0.8.2 泛光在蒙版/缩放/调整层链上不再静默丢弃，退回光晕近似并由 UI 提示；v0.7.111 关窗不再被“未保存修改”模态框挂死（脚本/跑批走 PIGCUT_NO_CONFIRM，画面不变，仍按惯例升版）；v0.7.110 时间轴分割改成一条撤销（画面不变，仍按惯例升版）；v0.7.109 特效加泛光（真 bloom，split→screen）；v0.7.108 转场加故障抖动 / 缩放·轻推 / 缩放·冲击，特效加扫描线 / 光晕；v0.7.107 转场加圆形扩散 / 中心展开 / 斜擦×2，特效加颗粒 / 色差 / 马赛克 / 旧胶片；v0.7.106 播放器轮询播放 33ms/暂停 150ms（画面不变，仍按惯例升版）；v0.7.105 调色后接 gradfun 去 8bit 台阶；v0.7.104 美颜追脸扩到变速/裁剪/翻转
+ENGINE_TAG = "v0.8.20"  # v0.8.19 切点贴网格：cut_points 改成第 k 刀从 k×seg 起算，淡入淡出避让只挪这一刀、挪完回网格不再顺推累积（以前一次避让会把后面所有切点带歪 15 帧，片尾追加/中段小改都连带把后面分段缓存全判失效）；v0.8.18 边渲边播：首段渲好就开播，剩下的段渲完往 mpv 播放列表里续挂（loadfile append-play），播放头按"段起点表"换算回工程绝对时间，拖到没渲到的位置先记着、渲好自动跳过去；顺带修三处真 BUG：libmpv 不认 command("playlist-pos")（-4）改走属性、边渲边播时忙提示会藏掉 mpv 子窗把画面弄黑、config.num() 把合法 0 当没填（preview_height=0 等一律失效）；v0.8.17 预览档提速：出口按 config.json `preview_height`（默认 720，0=画布原尺寸）压一次 scale，编码改走 `preview_nvenc`（默认开，探测不到 h264_nvenc 自动退回 libx264 veryfast crf20）；still（证据图/封面/缩略图）与导出一律不受影响，导出仍 libx264 slow / hevc；签名与分段签名都带上输出尺寸与编码器，改配置即失效旧缓存；v0.8.16 缓存清理不再删自己的报告：MISC_KEEP 加 selftest.txt / gui-smoke.png / gui-smoke.log / cache-clean.log（固定名、覆盖不累积，但 misc 天数为 0 会被顺手清掉）；v0.8.15 撤销栈深度收进 config.json：`undo_depth`（默认 200，夹 20–5000，env PIGCUT_UNDO_DEPTH 可覆盖），两个 UndoStack 创建点都读它，坏值/空值不崩；tools\_smoke_undo_depth.py 15 项；v0.8.14 画布/背景改动进撤销栈：set_canvas 用 BatchCommand 包 canvas_w/canvas_h（原来直接改属性、Ctrl+Z 撤不回），背景填充/颜色/模糊同样一条撤销；undo/redo 按 _look_sig 判断要不要重建预览并提示；新增 tools\_smoke_canvas_ui.py（19 项 UI 层覆盖），引擎侧 _smoke_canvas.py 23 项复跑；v0.8.13 基座·C 缓存治理：KINDS 从 6 类补到 11 类 + 未归类 misc，盘点/徽标改整目录实算（原来只认 145.9 MB 而实际 3439 MB），清完再对 lut/preview 按个数收口（保最新 50/3 个），新增 python -m app.main --clean-cache（--dry-run/--all/--days/--max-mb/--keys），实测 4396 文件 3439 MB → 262.7 MB；v0.8.12 基座·D：参数收进根目录 config.json（ffmpeg / gui-smoke / selftest 输出 / 日志目录，环境变量优先），--selftest 与 --gui-smoke 默认不再往工程根和盘根写文件，无扩展名的抓图路径自动补 .png；v0.8.11 基座·A：ffmpeg/ffprobe 定位收敛到 app.proc.tool 一处（工程内 runtime\ffmpeg\bin 自带 9.0.2，PATH 里没有也能跑），onset/speakers/sync/ai_jobs/selfcheck 全部改走它；v0.8.10 导入只做 ffprobe、缩略图后台补（6 个文件主线程 3.7 s → 0.88 s）；v0.8.9 导入/暂停弹黑窗与预览慢：外部进程统一无窗、时间轴暂停不再重渲静帧、单段无效果直接播源片；v0.8.8 色温改 mired 等感知、曝光细调更灵敏；v0.8.7 关于/--version；v0.8.6 调色关键帧合并 LUT：一帧最多 3 张脸各裁各叠（双人同框两个人都能磨皮）；v0.8.2 泛光在蒙版/缩放/调整层链上不再静默丢弃，退回光晕近似并由 UI 提示；v0.7.111 关窗不再被“未保存修改”模态框挂死（脚本/跑批走 PIGCUT_NO_CONFIRM，画面不变，仍按惯例升版）；v0.7.110 时间轴分割改成一条撤销（画面不变，仍按惯例升版）；v0.7.109 特效加泛光（真 bloom，split→screen）；v0.7.108 转场加故障抖动 / 缩放·轻推 / 缩放·冲击，特效加扫描线 / 光晕；v0.7.107 转场加圆形扩散 / 中心展开 / 斜擦×2，特效加颗粒 / 色差 / 马赛克 / 旧胶片；v0.7.106 播放器轮询播放 33ms/暂停 150ms（画面不变，仍按惯例升版）；v0.7.105 调色后接 gradfun 去 8bit 台阶；v0.7.104 美颜追脸扩到变速/裁剪/翻转
 
 
 def _sigjson(obj) -> str:
@@ -169,6 +169,52 @@ def preview_codec() -> str:
     if _cfg_int("preview_nvenc", 1, 0, 1) and nvenc_available():
         return "h264_nvenc"
     return "libx264"
+
+
+def _clip_plain(c) -> bool:
+    """这个片段有没有任何会改画面的设置。默认值 = 纯源片，mpv 直接播就是成片。"""
+    try:
+        if abs(c.scale - 1) > 1e-6 or abs(c.rot) > 1e-6 or abs(c.opacity - 1) > 1e-6:
+            return False
+        if c.x or c.y:
+            return False
+        if (abs(float(c.brightness)) > 1e-6 or abs(float(c.contrast) - 1) > 1e-6
+                or abs(float(c.saturation) - 1) > 1e-6 or abs(float(c.temp)) > 1e-6
+                or abs(float(getattr(c, "gamma", 1.0)) - 1) > 1e-6
+                or abs(float(getattr(c, "tint", 0.0))) > 1e-6
+                or abs(float(getattr(c, "sharp", 0.0))) > 1e-6):
+            return False
+        if (c.fx_items() or c.kf or c.mask or c.crop or c.matte or c.chroma
+                or str(getattr(c, "lut", "") or "")
+                or getattr(c, "hsl7", None) or getattr(c, "wheels", None)
+                or getattr(c, "curves", None) or getattr(c, "huesat", None)):
+            return False
+        if (abs(float(getattr(c, "hue", 0.0))) > 1e-6
+                or abs(float(getattr(c, "hsl_sat", 0.0))) > 1e-6
+                or abs(float(getattr(c, "hsl_light", 0.0))) > 1e-6):
+            return False
+        for a in ("beauty_smooth", "beauty_whiten", "beauty_rosy",
+                  "body_slim", "body_eye", "body_leg"):
+            if abs(float(getattr(c, a, 0.0) or 0.0)) > 1e-6:
+                return False
+        if getattr(c, "border_on", False) or getattr(c, "shadow_on", False):
+            return False
+        if abs(float(c.speed) - 1) > 1e-6 or c.speed_pts:
+            return False
+        if c.reverse or c.freeze:
+            return False
+        if int(c.fade_in or 0) or int(c.fade_out or 0):
+            return False
+        if (getattr(c, "compound", None) or getattr(c, "multicam", None)
+                or getattr(c, "sticker", None)):
+            return False
+        if abs(float(getattr(c, "denoise", 0.0) or 0.0)) > 1e-6:
+            return False
+        if getattr(c, "disabled", False):
+            return False
+        return True
+    except Exception:               # noqa: BLE001 —— 缺字段就当不纯，宁可多渲一张
+        return False
 
 
 def _lowres_ok(project) -> bool:
@@ -3090,6 +3136,82 @@ class Compositor(QObject):
         self._spawn(args)
         return True
 
+    def frame_is_plain(self, project, frame: int) -> bool:
+        """这一帧能不能直接拿源画面当预览（不跑 ffmpeg 出合成帧）。
+
+        v0.8.20：插入素材后 mpv 已经在放源片，再叠一张 0.4～1.2 s 才渲好的合成帧，
+        用户看到的是「源片 → 咔一下跳成成片」。无滤镜/无叠加/无调色时两者一致，
+        这次渲染纯属白花，跳过即可。
+        """
+        try:
+            f = int(frame)
+            if f < 0:
+                return False
+            clips = project.all_clips()
+            vis = []
+            for t in project.tracks:            # 眼晴关掉的轨不进合成，也就不算「不纯」
+                if getattr(t, "hidden", False):
+                    continue
+                for c in t.clips:
+                    if (c.track in VIDEO_KINDS and not getattr(c, "disabled", False)
+                            and c.start <= f < int(c.start + c.dur)):
+                        vis.append(c)
+            if len(vis) != 1:
+                return False
+            c = vis[0]
+            if any(a.start <= f < int(a.start + a.dur)
+                   for a in clips if a.track == ADJUST_KIND):
+                return False
+            if any(cap.track == CAPTION_KIND and (cap.name or "").strip()
+                   and cap.start <= f < int(cap.start + cap.dur) for cap in clips):
+                return False
+            if c.xfade_dur and c.xfade_dur > 0:
+                d = int(min(c.xfade_dur, c.dur))
+                if c.start + c.dur - d <= f < c.start + c.dur:
+                    return False
+            if not _clip_plain(c):
+                return False
+            # 画布和源片比例不一致时，合成会补底色/留边，mpv 直放的观感不一定相同
+            info = self.probe(self._resolve(c.src))
+            if not info.get("w") or not info.get("h"):
+                return False
+            W, H = canvas_of(project)
+            if abs((info["w"] / info["h"]) - (W / H)) > 0.005:
+                return False
+            return True
+        except Exception:               # noqa: BLE001
+            return False
+
+    def prefetch(self, project, frame: int) -> bool:
+        """空闲时只渲播放头所在的那一块进缓存（不拼整条、不发 finished）。
+
+        用户按空格时这块已在缓存里，起播从 ~0.83 s 降到一次 loadfile。
+        已经命中 / 有别的渲染在跑 / 工程没有块，都直接放弃。
+        """
+        if self._proc is not None or self._job is not None:
+            return False
+        try:
+            segs = self.plan(project)
+            if not segs:
+                return False
+            f = max(0, int(frame))
+            pick = -1
+            for i, s in enumerate(segs):
+                if s["t0"] <= f < s["t1"]:
+                    pick = i
+                    break
+            if pick < 0 or segs[pick]["hit"]:
+                return False
+            self._job = {"project": project, "out": self.cache_path(project),
+                         "segs": segs, "idx": pick, "order": [pick], "cursor": 0,
+                         "stream": False, "prefetch": True,
+                         "done": sum(1 for s in segs if s["hit"]), "phase": "seg"}
+            self._next_seg()
+            return True
+        except Exception:               # noqa: BLE001
+            self._job = None
+            return False
+
     def start(self, project, force: bool = False, stream: bool = False,
               from_frame: int | None = None) -> None:
         """异步渲染。整条缓存命中直接发 finished；否则按块补齐、再拼成整条。
@@ -3152,6 +3274,9 @@ class Compositor(QObject):
             self._spawn(self.build_cmd(job["project"], out=s["path"],
                                        window=(s["t0"], s["t1"])))
             return
+        if job.get("prefetch"):        # 预取只负责把这一块塞进缓存，不拼整条
+            self._job = None
+            return
         self._concat()
 
     def _concat(self) -> None:
@@ -3190,6 +3315,8 @@ class Compositor(QObject):
             if self._total_us <= 0:
                 continue
             job = self._job
+            if job is not None and job.get("prefetch"):
+                continue          # 预取不占进度条
             if job is not None and job.get("phase") == "seg":
                 n = max(1, len(job["segs"]))
                 frac = min(1.0, us / self._total_us)
@@ -3204,6 +3331,9 @@ class Compositor(QObject):
         self._proc = None
         job = self._job
         if code != 0:
+            if job is not None and job.get("prefetch"):
+                self._job = None      # 预取失败就当没做过，别弹错
+                return
             self._job = None
             self._fail(err.decode("utf-8", "ignore")[-800:] or f"ffmpeg 退出码 {code}")
             return

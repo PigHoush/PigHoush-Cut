@@ -3148,6 +3148,7 @@ class MainWindow(QMainWindow):
         self._on_media_count(len(self.media_lib._cards))
         if clip is not None and getattr(clip, "src", ""):
             self._preview_clip(clip)
+        self._schedule_prefetch()       # v0.8.20：松手后先把这块渲进缓存
 
     def _add_text(self):
         """左栏文字页「＋ 新建文字片段」：在播放头落一条默认文字，选中并进检查器"""
@@ -5276,6 +5277,7 @@ class MainWindow(QMainWindow):
         cb, self._comp_then = self._comp_then, None
         if cb:
             cb(path)
+        self._schedule_prefetch()
 
     def _on_comp_fail(self, msg: str):
         self._comp_busy = False
@@ -6567,6 +6569,7 @@ class MainWindow(QMainWindow):
         if getattr(self, "_scrub_was_playing", False) and p and p.ready:
             p.play()
         self._scrub_was_playing = False
+        self._schedule_prefetch()       # v0.8.20：停在哪块就先渲哪块
 
     def _space_to_widget(self, w) -> bool:
         """空格该归输入控件时把字符塞回去，返回 True＝这次不播放"""
@@ -7084,6 +7087,13 @@ class MainWindow(QMainWindow):
         p = getattr(getattr(self, "stage", None), "player", None)
         if p is not None and p.ready and not p.paused:
             return                      # 正在播：静帧会盖住 mpv，等暂停再说
+        # v0.8.20：这一帧没有任何滤镜/叠加/调色时，mpv 放的源片就是成片。
+        # 再渲一张合成帧纯属白花 0.4～1.2 s，而且画面会「源片 → 咔一下跳成成片」。
+        if self._still_is_plain():
+            if getattr(self, "stage", None) is not None:
+                self.stage.clear_still()       # 把上一次的合成帧撤掉，露出源片
+            self._still_pending = None
+            return
         if self._still_worker is not None and self._still_worker.isRunning():
             self._still_pending = int(self.view.playhead)
             self._still_final = self._still_final or bool(final)
@@ -7126,6 +7136,46 @@ class MainWindow(QMainWindow):
         self._still_seq += 1                    # 让在跑的旧帧作废
         if hasattr(self, "stage"):
             self.stage.clear_still()
+
+    def _still_is_plain(self) -> bool:
+        """当前帧能不能直接用 mpv 的画面顶替合成静帧（v0.8.20）。"""
+        if getattr(self, "_closing", False) or getattr(self, "comp", None) is None:
+            return False
+        try:
+            return bool(self.comp.frame_is_plain(self.project, int(self.view.playhead)))
+        except Exception:               # noqa: BLE001
+            return False
+
+    def _schedule_prefetch(self, delay: int = 1400):
+        """空闲 1.4 s 后把播放头那一块渲进缓存（v0.8.20）。
+
+        目的只有一个：按空格起播不用等那块 ffmpeg（实测 0.83 s → 一次 loadfile）。
+        有别的渲染 / 导出 / 静帧在跑，或正在播，就什么都不做。
+        """
+        t = getattr(self, "_prefetch_timer", None)
+        if t is None:
+            t = QTimer(self)
+            t.setSingleShot(True)
+            t.timeout.connect(self._do_prefetch)
+            self._prefetch_timer = t
+        t.start(int(delay))
+
+    def _do_prefetch(self):
+        if getattr(self, "_closing", False):
+            return
+        if self._pmode not in ("timeline", "clip"):
+            return
+        if getattr(self, "_comp_busy", False) or getattr(self, "_export_busy", False):
+            return
+        p = getattr(getattr(self, "stage", None), "player", None)
+        if p is not None and p.ready and not p.paused:
+            return
+        if self._still_worker is not None and self._still_worker.isRunning():
+            return
+        try:
+            self.comp.prefetch(self.project, int(self.view.playhead))
+        except Exception:               # noqa: BLE001
+            pass
 
     def _on_clip_moved(self, clip, x: int, y: int, commit: bool):
         """画布拖拽：拖动中改模型，松手压一条命令（有 x/y 关键帧则改关键帧）"""
