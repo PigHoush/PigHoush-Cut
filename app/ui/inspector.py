@@ -10,7 +10,7 @@ import copy
 import shutil
 from pathlib import Path
 
-from PySide6.QtCore import QEvent, QPointF, QRectF, QSize, Qt, Signal
+from PySide6.QtCore import QEvent, QPointF, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import (QBrush, QColor, QConicalGradient, QFontDatabase, QFontMetrics,
                           QLinearGradient, QPainter, QPainterPath, QPen, QRadialGradient)
 from PySide6.QtWidgets import (QButtonGroup, QCheckBox, QComboBox, QFileDialog, QFrame,
@@ -245,12 +245,16 @@ class Row(QWidget):
     """
 
     def __init__(self, name: str, slider: bool = False, val_w: int = 54,
-                 attr: str | None = None, key: bool = False, parent=None):
+                 attr: str | None = None, key: bool = False, parent=None,
+                 label_w: int = 0):
         super().__init__(parent)
         lay = QHBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(8)
-        lay.addWidget(_name(name))
+        nm = _name(name)
+        if label_w:                      # v0.8.31：两列网格里给时间码腾宽度
+            nm.setFixedWidth(label_w)
+        lay.addWidget(nm)
         self.attr = attr
         self.key = None
         self.slider = None
@@ -866,6 +870,23 @@ class Card(QWidget):
         self.title.setToolTip(text)
 
 
+class _PageStack(QStackedWidget):
+    """v0.8.31：高度只跟"当前这一页"走
+
+    QStackedWidget 默认的 sizeHint / minimumSizeHint 取所有页里最大的那个 ——
+    属性页塞进滚动区以后，「效果」页 6 张卡把整个栈撑到 1200 多，于是站在
+    「基础」页也能滚一大截空白。这里改成只问当前页要高度。
+    """
+
+    def sizeHint(self):
+        w = self.currentWidget()
+        return w.sizeHint() if w is not None else super().sizeHint()
+
+    def minimumSizeHint(self):
+        w = self.currentWidget()
+        return w.minimumSizeHint() if w is not None else super().minimumSizeHint()
+
+
 class Inspector(QWidget):
     """属性页全部内容"""
 
@@ -1010,6 +1031,7 @@ class Inspector(QWidget):
         speed_v.setContentsMargins(0, 0, 0, 0)
         speed_v.setSpacing(6)
         speed_v.addWidget(speed_w)
+        speed_v.addWidget(self.t_speed)      # 实际速度读数（曲线变速时显示均速）
         speed_v.addWidget(preset_row)
         speed_v.addWidget(self.speed_curve)
         self.t_gain = Row("音量", slider=True, attr="gain", key=True)
@@ -1260,14 +1282,29 @@ class Inspector(QWidget):
         self.xfade_card.setVisible(False)
         lay.addWidget(self.xfade_card)
 
-        self.d_start = Row("起点", val_w=110)
-        self.d_dur = Row("时长", val_w=110)
-        self.d_in = Row("入点", val_w=110)
-        self.d_out = Row("出点", val_w=110)
-        self.timing = Card("时间轴", [self.d_start, self.d_dur, self.d_in, self.d_out])
+        self.d_start = Row("起点", val_w=92, label_w=30)
+        self.d_dur = Row("时长", val_w=92, label_w=30)
+        self.d_in = Row("入点", val_w=92, label_w=30)
+        self.d_out = Row("出点", val_w=92, label_w=30)
+        # v0.8.31：起止/入出点四行改两列两行，基础页一屏能收完
+        self.timing_grid = QWidget()
+        tg = QGridLayout(self.timing_grid)
+        tg.setContentsMargins(0, 0, 0, 0)
+        tg.setHorizontalSpacing(8)
+        tg.setVerticalSpacing(6)
+        tg.addWidget(self.d_start, 0, 0)
+        tg.addWidget(self.d_dur, 0, 1)
+        tg.addWidget(self.d_in, 1, 0)
+        tg.addWidget(self.d_out, 1, 1)
+        tg.setColumnStretch(0, 1)
+        tg.setColumnStretch(1, 1)
+        # v0.8.31：变速并进「时间轴」卡 —— 原来变速挂在「声音」卡里，概念上就不对，
+        # 而且让基础页多出一整张卡的高度。
+        self.speed_col = speed_col
+        self.timing = Card("时间轴 · 变速", [self.timing_grid, self.speed_col])
         lay.addWidget(self.timing)
 
-        self.av = Card("声音", [self.t_speed, speed_col, self.t_gain, self.duck_cb])
+        self.av = Card("声音", [self.t_gain, self.duck_cb])
         lay.addWidget(self.av)
 
         self.blend_card = Card("混合", [blend_w, self.t_blend])
@@ -1766,13 +1803,17 @@ class Inspector(QWidget):
         bl.setContentsMargins(10, 6, 10, 6)
         bl.setSpacing(2)
         self._page_btns: list[QPushButton] = []
-        self._page_stack = QStackedWidget()
+        self._page_stack = _PageStack()
         self._page_stack.setObjectName("InspPages")
         self._pages: list[tuple] = []          # (名字, 按钮, 页, 卡列表)
+        self._pinned_h = -1                    # v0.8.31 子页栈当前钉住的高度
         self._page_of: dict[str, int] = {}     # 卡片属性名 → 页号
         group = QButtonGroup(self)
         for i, (name, attrs) in enumerate(self._PAGES):
             page = QWidget()
+            # 页面内部长高长矮（切到「描边」多出几行、特效链变长）时也要重算高度，
+            # 否则钉住的最大高度会把新内容截掉。
+            page.installEventFilter(self)
             pl = QVBoxLayout(page)
             pl.setContentsMargins(0, 0, 0, 0)
             pl.setSpacing(0)
@@ -1811,7 +1852,44 @@ class Inspector(QWidget):
             return
         idx = max(0, min(int(idx), len(self._pages) - 1))
         self._page_stack.setCurrentIndex(idx)
+        # 换页后高度跟着换（_PageStack 只报当前页），要让上层滚动区重算一次
+        self._page_stack.updateGeometry()
+        self.updateGeometry()
+        if self.layout() is not None:
+            # 立刻把新高度算出来；只 updateGeometry 的话滚动区有时要到下次
+            # 窗口尺寸变化才肯重算，表现就是换到矮页面后仍能往下滚一大段空白。
+            self.layout().activate()
         self._page_btns[idx].setChecked(True)
+        self._sync_page_height()
+
+    def eventFilter(self, obj, ev):
+        """子页内容尺寸变了（LayoutRequest）就重钉一次高度，避免被最大高度截断"""
+        if ev.type() == QEvent.LayoutRequest and getattr(self, "_pages", None):
+            if any(obj is p for _n, _b, p, _c in self._pages):
+                QTimer.singleShot(0, self._sync_page_height)
+        return super().eventFilter(obj, ev)
+
+    def _sync_page_height(self):
+        """v0.8.31：把子页栈的最小高度钉成「当前页高度」
+
+        _PageStack 改了 sizeHint 还不够 —— 外层布局会缓存，滚动区有时仍按
+        最高那页（效果页 1200+）算，于是站在基础页也能滚进一大片空白。
+        直接把最小高度设成当前页的，滚动条就跟着页走；页面自身再长也能撑开。
+        """
+        if not getattr(self, "_pages", None):
+            return
+        i = self._page_stack.currentIndex()
+        if not (0 <= i < len(self._pages)):
+            return
+        page = self._pages[i][2]
+        h = max(0, page.sizeHint().height())
+        if h == self._pinned_h:
+            return                      # 没变就别动，避免 LayoutRequest 自我循环
+        self._pinned_h = h
+        self._page_stack.setMinimumHeight(h)
+        # 光设最小高度不够：外层布局会缓存旧的 sizeHint，滚动区仍按最高那页算。
+        # 这里把最大高度也钉住，子页栈就只能是"当前页那么高"，滚动条随之收敛。
+        self._page_stack.setMaximumHeight(h)
 
     def _sync_pages(self):
         """哪一页里一张卡都不显示，就把那个页签置灰（点不到空页）。
@@ -1829,6 +1907,7 @@ class Inspector(QWidget):
         cur = self._page_stack.currentIndex()
         if first_ok is not None and not self._page_btns[cur].isEnabled():
             self._switch_page(first_ok)
+        self._sync_page_height()
 
     def _model_value(self, attr: str) -> float:
         return float(getattr(self._clip, attr)) if self._clip is not None else 0.0
