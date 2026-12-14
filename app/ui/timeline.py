@@ -1616,7 +1616,14 @@ class TimelineView(QWidget):
         self.statusChanged.emit(f"吸附距离 {self.snap_px}px")
 
     def zoom_fit(self):
-        """适应窗口：把整条时间线塞进可视宽度（最短 8px/s，最长 400px/s）"""
+        """适应窗口：把整条时间线塞进可视宽度（最短 8px/s，最长 400px/s）
+
+        v0.8.30：布局还没算出来（canvas_w 为 0 / 只剩边距）时直接不动 ——
+        以前这时候算出来的是负的 fit，被 max(8, ...) 兜成 8px/s，等于把用户
+        刚调好的缩放打回最小。
+        """
+        if self.canvas_w <= 24:
+            return
         total = max(1.0, self.project.duration / max(1, self.fps))
         fit = (self.canvas_w - 24) / total
         self.set_zoom(int(max(8, min(400, fit))))
@@ -3423,6 +3430,9 @@ class TimelineView(QWidget):
         # 独立音频段（那样看着像"自动分离了音频"）。导出时由合成器从 V 轨片段
         # 直接抽声；真要单独拿一条音频段，用右键「分离音频」。
         mirror = mirror_track = None
+        # v0.8.30：空轨插第一段之后按窗口自适应 —— 原来固定 8px/s，5 秒素材
+        # 只占左边一小截、右边半屏空白，看着像没插进去
+        first_clip = not self.project.all_clips()
         cmd = RippleInsert(track=tr, clip=c, at=at,
                            project=self.project, follow=follow,
                            audio_follow=audio_follow,
@@ -3451,6 +3461,8 @@ class TimelineView(QWidget):
         snap_note = f" · 已吸附到 {at} 帧" if snapped else ""
         self.statusChanged.emit(f"插入 {item.name} → {tag}{note}{snap_note}{sub_note}")
         self._scroll_to_show(c.start, c.end)
+        if first_clip:
+            self.zoom_fit()
         self.update()
         return c
 
@@ -4218,8 +4230,12 @@ class TimelineView(QWidget):
         return len(placed)
 
     def zoom_step(self, direction: int) -> None:
-        """+ / - 键：按 1.25 倍缩放时间轴"""
-        self.set_zoom(int(self.px_per_sec * (1.25 if direction > 0 else 0.8)))
+        """+ / - 键：按 1.25 倍缩放时间轴
+
+        v0.8.30：用 round 而不是 int 截断 —— 原来 149 → ×1.25 = 186.25 截成 186，
+        再 ×0.8 = 148.8 截成 148，按一下 + 再按一下 - 回不到原来的 149。
+        """
+        self.set_zoom(int(round(self.px_per_sec * (1.25 if direction > 0 else 0.8))))
 
     def jump_to(self, where: str) -> None:
         self._set_playhead(0 if where == "start" else max(0, self.project.duration))

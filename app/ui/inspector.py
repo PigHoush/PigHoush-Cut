@@ -13,7 +13,8 @@ from pathlib import Path
 from PySide6.QtCore import QEvent, QPointF, QRectF, QSize, Qt, Signal
 from PySide6.QtGui import (QBrush, QColor, QConicalGradient, QFontDatabase, QFontMetrics,
                           QLinearGradient, QPainter, QPainterPath, QPen, QRadialGradient)
-from PySide6.QtWidgets import (QButtonGroup, QCheckBox, QComboBox, QFileDialog, QGridLayout,
+from PySide6.QtWidgets import (QButtonGroup, QCheckBox, QComboBox, QFileDialog, QFrame,
+                               QGridLayout,
                                QHBoxLayout, QInputDialog, QLabel, QLineEdit, QMessageBox,
                                QPushButton, QSlider, QStackedWidget, QStyle, QToolButton,
                                QVBoxLayout, QWidget)
@@ -910,6 +911,10 @@ class Inspector(QWidget):
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(0)
+        # v0.8.30：内容自然宽 294px，右栏被拖到 300 时视口只剩 292 —— 差 2px，
+        # 卡片被压掉右边一截（滑块末端 / 数值框边框发虚）。给一个下限，
+        # 让 QSplitter 拖不到「压坏内容」的宽度。
+        self.setMinimumWidth(300)
 
         self.sel_bar = QLabel("未选中片段")
         self.sel_bar.setObjectName("InspSel")
@@ -1749,9 +1754,16 @@ class Inspector(QWidget):
     )
 
     def _build_pages(self, lay):
-        bar = QWidget()
+        # v0.8.30：这层页签是「属性」大页里的二级分类，和顶上「属性/调色/音频/AI」
+        # 那排一级页签原来长得一模一样、还紧挨着，看着像 8 个平级按钮。
+        # 给二级条加一条底槽（比卡片底色更深）+ 上下细线，一眼能看出层级。
+        bar = QFrame()
+        bar.setObjectName("InspPagesBar")
+        bar.setStyleSheet(
+            f"QFrame#InspPagesBar{{background:{P['card_soft']};"
+            f"border-bottom:1px solid {P['card_line']};}}")
         bl = QHBoxLayout(bar)
-        bl.setContentsMargins(12, 8, 12, 8)
+        bl.setContentsMargins(10, 6, 10, 6)
         bl.setSpacing(2)
         self._page_btns: list[QPushButton] = []
         self._page_stack = QStackedWidget()

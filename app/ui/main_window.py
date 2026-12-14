@@ -3313,6 +3313,10 @@ class MainWindow(QMainWindow):
         self.view.undo_stack.changed = self.view._on_undo_changed
         self.view.setMinimumHeight(self.view.height_hint())
         self.view.update()
+        # v0.8.30：打开工程就按窗口自适应。短工程（5 秒宣传片、15 秒短视频）
+        # 原来停在固定 8px/s，只占左边一小截；长工程也能一眼看到全貌，
+        # 想细看再自己缩放 —— 「适应」按钮的行为没变。
+        self.view.zoom_fit()
         self._fit_timeline_height()
         self._pmode = "clip"
         self._comp_busy = False
