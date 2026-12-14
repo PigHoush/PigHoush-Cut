@@ -9,6 +9,7 @@ from __future__ import annotations
 import math
 import os
 import sys
+import time
 from pathlib import Path
 from PySide6.QtCore import QObject, QTimer, Signal
 from ..roots import ROOT  # noqa: E402  —— 打包后根目录由 exe 位置决定
@@ -61,6 +62,15 @@ class Player(QObject):
         self._ui_mute = False
         self._look_clip = None
         self._guides = ""            # v0.7.40 预览辅助线："" | grid | safe
+        # v0.8.18 边渲边播：mpv 播放列表里每段的"整条时间轴起点"（秒）。
+        # time_pos 每换段就归零，对外必须加回起点才是工程时间轴上的位置。
+        self._pl_marks: list[float] = []
+        self._pl_base = 0.0
+        self._pl_idx = 0
+        # v0.8.18b 换段后补 seek：要等 mpv 真的切到那一段（playlist_pos 变了）再 seek，
+        # 否则 seek 会落在旧段上，把播放头拽回旧位置（实测拖到 6s 变成 1s）
+        self._pending_idx = -1
+        self._pending_deadline = 0.0
 
     # ---------- 生命周期 ----------
     @property
@@ -133,9 +143,15 @@ class Player(QObject):
             return False
         self._mpv.play(p)
         self._loaded = True
+        # 换片 = 新播放列表：单条片子起点就是 0
+        self._pl_marks = [0.0]
+        self._pl_base = 0.0
+        self._pl_idx = 0
         # 刚 play 时文件还没加载完，直接 seek 会抛 -12（Error running mpv command）；
         # 记下来，等 _poll 里 duration 有值再补一次
         self._pending_seek = float(start) if start else 0.0
+        self._pending_idx = -1
+        self._pending_deadline = 0.0
         self._seek_tries = 0
         self._mpv.pause = True
         self._sync_poll_rate()
@@ -147,6 +163,89 @@ class Player(QObject):
         self.stateChanged.emit(True)
         self._poll()
         return True
+
+    def load_marked(self, path: str | Path, start: float = 0.0,
+                    base: float = 0.0) -> bool:
+        """装载播放列表的第一段，并记下它在工程时间轴上的起点（边渲边播用）。"""
+        ok = self.load(path, start)
+        if ok:
+            self._pl_marks = [float(base)]
+            self._pl_base = float(base)
+            self._pl_idx = 0
+        return ok
+
+    def append(self, path: str | Path, base: float = 0.0) -> bool:
+        """往播放列表尾巴再挂一段（v0.8.18 边渲边播）。base = 这段在工程时间轴上的起点秒。
+
+        用 loadfile append-play 而不是自己算拼接：mpv 换段是自带的，播完一段自动接下一段，
+        画面不会停；这里只负责把这一段的起点记进 marks，好把 time_pos 换算回工程时间。
+        """
+        if not self.ensure() or self._mpv is None:
+            return False
+        p = str(path)
+        if not Path(p).exists():
+            return False
+        try:
+            at_end = bool(self._mpv.eof_reached)
+        except Exception:
+            at_end = False
+        try:
+            self._mpv.command("loadfile", p, "append-play")
+        except Exception as e:                       # noqa: BLE001
+            self.errorRaised.emit(str(e))
+            return False
+        self._pl_marks.append(float(base))
+        if at_end:                                   # 上一段刚播完已 eof：接上继续走
+            try:
+                self._mpv.pause = False
+                self._sync_poll_rate()
+                self.stateChanged.emit(False)
+            except Exception:                        # noqa: BLE001
+                pass
+        return True
+
+    def playlist_marks(self) -> list[float]:
+        return list(self._pl_marks)
+
+    def seek_abs(self, seconds: float) -> bool:
+        """按工程时间轴的绝对秒数定位（分段播放用）：先切到含该时刻的那段，再段内 seek。"""
+        if self._mpv is None or not self._loaded or not self._pl_marks:
+            return False
+        t = max(0.0, float(seconds))
+        idx = 0
+        for i in range(len(self._pl_marks) - 1, -1, -1):
+            if t + 1e-6 >= self._pl_marks[i]:
+                idx = i
+                break
+        if idx != self._pl_idx:
+            try:
+                # 别用 command("playlist-pos", i)：本机 libmpv 会报 "Invalid value"
+                # （-4），改属性才是通的
+                self._mpv.playlist_pos = int(idx)
+            except Exception as e:                   # noqa: BLE001
+                self.errorRaised.emit(str(e))
+                return False
+            self._pl_idx = idx
+            self._pl_base = self._pl_marks[idx]
+            self._pending_seek = t - self._pl_base
+            self._pending_idx = idx
+            self._pending_deadline = time.monotonic() + 3.0
+            self._seek_tries = 0
+            self._poll()
+            return True
+        self.seek(t - self._pl_base)
+        return True
+
+    def covers(self, seconds: float) -> bool:
+        """工程时间的这一秒，当前播放列表里已经装上并能播了吗（没有就看还剩多少没渲）。"""
+        if not self._pl_marks or self._mpv is None:
+            return False
+        try:
+            dur = float(self._mpv.duration or 0.0)
+        except Exception:
+            dur = 0.0
+        end = self._pl_marks[-1] + max(0.0, dur)
+        return self._pl_marks[0] <= float(seconds) <= end
 
     def toggle_play(self):
         if self._mpv is None or not self._loaded:
@@ -179,10 +278,11 @@ class Player(QObject):
     def step(self, seconds: float):
         if self._mpv is None or not self._loaded:
             return
-        try:
-            cur = float(self._mpv.time_pos or 0.0)
-        except Exception:
-            cur = 0.0
+        # 分段播放时 position/seek 都要按工程绝对时间走，否则换段后步进会跳回段首
+        cur = self.position
+        if len(self._pl_marks) > 1:
+            self.seek_abs(cur + seconds)
+            return
         self.seek(cur + seconds)
 
     def seek(self, seconds: float):
@@ -202,7 +302,7 @@ class Player(QObject):
     @property
     def position(self) -> float:
         try:
-            return float(self._mpv.time_pos or 0.0) if self._mpv else 0.0
+            return (float(self._mpv.time_pos or 0.0) + self._pl_base) if self._mpv else 0.0
         except Exception:
             return 0.0
 
@@ -313,23 +413,42 @@ class Player(QObject):
             dur = float(self._mpv.duration or 0.0)
         except Exception:
             return
+        # 播放列表换段：time_pos 归零，但对外的工程时间要接上这一段的起点
+        try:
+            idx = int(self._mpv.playlist_pos)
+        except Exception:
+            idx = -1
+        if idx >= 0 and idx != self._pl_idx:
+            self._pl_idx = idx
+            if idx < len(self._pl_marks):
+                self._pl_base = self._pl_marks[idx]
         if getattr(self, "_pending_seek", 0.0) and dur > 0:
-            want = self._pending_seek
-            if abs(pos - want) > 0.5 and self._seek_tries < 12:
-                try:
-                    self._mpv.command("seek", max(0.0, want), "absolute")
+            # 换段后的补 seek：必须等 mpv 真切过去（playlist_pos == 目标段），
+            # 否则这条 seek 会打在旧段上，播放头被拽回旧位置
+            waiting = (self._pending_idx >= 0 and idx != self._pending_idx)
+            if waiting:
+                if time.monotonic() > self._pending_deadline:
+                    self._pending_seek = 0.0
+                    self._pending_idx = -1
+            else:
+                want = self._pending_seek
+                if abs(pos - want) > 0.25:
+                    try:
+                        self._mpv.command("seek", max(0.0, want), "absolute")
+                    except Exception:                # noqa: BLE001
+                        pass
                     self._seek_tries += 1
-                except Exception:
-                    self._seek_tries += 1
-            elif abs(pos - want) <= 0.5:
-                self._pending_seek = 0.0
-                self._seek_tries = 0
-            elif self._seek_tries >= 12:
-                self._pending_seek = 0.0
-                self._seek_tries = 0
-        self.posChanged.emit(pos)
+                    if (time.monotonic() > self._pending_deadline
+                            or self._seek_tries > 40):
+                        self._pending_seek = 0.0
+                        self._pending_idx = -1
+                else:
+                    self._pending_seek = 0.0
+                    self._pending_idx = -1
+                    self._seek_tries = 0
+        self.posChanged.emit(pos + self._pl_base)
         if dur:
-            self.durChanged.emit(dur)
+            self.durChanged.emit(self._pl_base + dur)
         # 播到尾巴：mpv 自己会停，但 pause 属性不一定会跟着变，
         # 播放按钮图标就会一直停在"暂停中"。这里主动收口一次。
         try:

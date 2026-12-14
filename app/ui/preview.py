@@ -452,8 +452,11 @@ class PreviewStage(QFrame):
         self._err = msg
         self.update()
 
-    def play_file(self, path: str | Path, start: float = 0.0) -> bool:
-        ok = self.player.load(path, start)
+    def play_file(self, path: str | Path, start: float = 0.0,
+                  base: float | None = None) -> bool:
+        """base 不为 None 时按"分段预览"装载：整条时间轴上这一段的起点（秒）。"""
+        ok = self.player.load_marked(path, start, base) if base is not None \
+            else self.player.load(path, start)
         if ok:
             self._loaded = True
             self._err = ""

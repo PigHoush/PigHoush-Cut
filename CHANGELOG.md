@@ -2,6 +2,38 @@
 
 按版本倒序。每条都带实测数字，不做「已优化」这类空话。
 
+### v0.8.18 · 边渲边播：首段渲好就开播，不再等整条（2026-12-14）
+
+v0.8.17 把等待从 2.62 s 压到 1.24 s，但结构没变：**整条烘完才给 mpv**。工程一长，等待仍然线性增长。
+这版换成「渲一段、播一段」：每段的 `seg_ready` 信号一到就 `loadfile <seg> append-play` 挂进 mpv 播放列表，
+mpv 自己的列表负责段间接续，段边界不做二次拼接、也不额外起进程。
+
+- `app\engine\compositor.py`：新增 `seg_ready = Signal(str)`；`start(project, force, stream, from_frame)`
+  支持从播放头所在块起渲（再回头补前面的块），`_next_seg()` 按 `order`/`cursor` 迭代，命中块直接 `_emit_seg`。
+- `app\engine\player.py`：`_pl_marks` 段起点表 + `load_marked()` / `append()` / `playlist_marks()` /
+  `seek_abs()` / `covers()`；`_poll` 读 `playlist_pos` 变化更新 base，`posChanged` / `durChanged` 一律加 base，
+  对外仍是工程绝对时间。
+- `app\ui\main_window.py`：`_ensure_composite(then, stream=True)` 默认走流式；新增 `_on_seg_ready()` /
+  `_player_seek()` / `_seg_of_path()`；流式时 `_on_comp_done` 只收口不回放，`_on_player_dur` 与进度条不再被渲染百分比抢走。
+
+实测（`tools\_smoke_stream_play.py`，8.6 s / 2 段工程，冷启动删缓存）：**首段可播 1.41 s，整条完成 1.92 s**，
+播放中拖动播放头到 6.0 s 立刻落位（`playlist_pos=1`、段内 1.0 s）。19 项全绿；`_smoke_preview` 15/15、
+`_smoke_basicedit` 61/61、`_smoke_canvas` 23/23、`_smoke_cache_keep` 14/14 复跑无回归。
+
+过程中修掉三个真 BUG：
+
+1. **libmpv 不认 `command("playlist-pos", n)`**（`-4 Invalid value`），跨段 seek 全部静默失败 —— 改走属性 `playlist_pos = n`。
+   同时把「换段后补 seek」加一道闸：必须等 mpv 真切到目标段（`playlist_pos` 变了）再 seek，否则这条 seek 打在旧段上，
+   表现就是「拖到 6 s 变成 1 s」。
+2. **边渲边播时忙提示会藏掉 mpv 子窗**：`_on_comp_progress` 每进一次都 `set_busy_text("正在生成预览 x%")`，
+   而 `set_busy_text` 会把 `stage._loaded` 置 False 并 `video.hide()` —— 画面黑掉、`_on_playhead` 提前 return，
+   拖播放头完全没反应。改为「已经在边渲边播就不再贴这行字」。
+3. **`config.num()` 把合法 0 当没填**：原来 `str(load().get(field, default) or "")`，`0 or ""` 得空串 →
+   一律退回 default。于是 `preview_height: 0`（要画布原尺寸）、`preview_nvenc: 0`（要软编）全按不动，
+   实测 `num("preview_nvenc", 9, 0, 1)` 返回 1 而配置文件写的是 0。改成只有 `None` 才算没填。
+
+`ENGINE_TAG` 升 `v0.8.18`。
+
 ### v0.8.17 · 预览改按 720p 合成：8.6s 片 2.62s → 1.24s（2026-12-14）
 
 拖素材进来点播放，得先等整条时间轴烘完。先要搞清那几秒到底花在哪，于是写了拆解脚本

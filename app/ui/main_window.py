@@ -660,11 +660,17 @@ class MainWindow(QMainWindow):
         self._pmode = "clip"          # clip=单片段 / timeline=整条合成
         self._comp_busy = False
         self._comp_then = None
+        # v0.8.18 边渲边播：第一段渲好就开播，后面的段边渲边往 mpv 播放列表里挂
+        self._comp_stream = False
+        self._stream_played = False
+        self._stream_segs: list[dict] = []
+        self._stream_pending: float | None = None   # seek 到还没渲好的位置，等它好了再跳
         self._sync_guard = False
         self.comp = Compositor(ROOT, ROOT / "runtime" / "cache", self)
         self.comp.progress.connect(self._on_comp_progress)
         self.comp.finished.connect(self._on_comp_done)
         self.comp.failed.connect(self._on_comp_fail)
+        self.comp.seg_ready.connect(self._on_seg_ready)
         self.film = Filmstrip(self)      # 时间轴胶片缩略图（后台抽帧 + 落盘缓存）
 
         # U4：导出成片（独立 ffmpeg 实例，导出时预览照常可用）
@@ -5186,7 +5192,7 @@ class MainWindow(QMainWindow):
             # 结果拖动时画面不跟手，看着就是"点了没反应"
             self._sync_guard = True
             try:
-                p.seek(max(0.0, frame / max(1, self._fps_now())))
+                self._player_seek(max(0.0, frame / max(1, self._fps_now())))
             finally:
                 self._sync_guard = False
             self._hold_player_pos(frame)
@@ -5223,10 +5229,16 @@ class MainWindow(QMainWindow):
         self.tl_stat.setText(f"{getattr(self, '_comp_label', '合成整条时间轴')} · {pct}%")
         # 首播要先渲一条代理片（几十秒的工程约几秒），期间把话说在画面中间，
         # 不然按空格只看到状态栏小字，体感就是「没反应」
-        if hasattr(self, "stage"):
+        # v0.8.18b：边渲边播期间不能再贴这行字 —— set_busy_text 会藏掉 mpv 子窗并把
+        # stage._loaded 置 False，画面立刻黑掉、播放头也拖不动（实测拖 6s 没反应）
+        streaming_playing = getattr(self, "_comp_stream", False) and self._stream_played
+        if hasattr(self, "stage") and not streaming_playing:
             self.stage.set_busy_text(
-                f"正在生成预览 {pct}%\n首播需要先渲一遍，之后拖动/重播都是即时")
-        if hasattr(self, "seek_bar"):
+                (f"正在生成预览 {pct}%\n前几段已能播放，后面边渲边接" if getattr(self, "_comp_stream", False)
+                 else f"正在生成预览 {pct}%\n首播需要先渲一遍，之后拖动/重播都是即时"))
+        if hasattr(self, "seek_bar") and not (getattr(self, "_comp_stream", False)
+                                              and self._stream_played):
+            # 边渲边播时进度条要跟着播放走，别再被渲染百分比抢走
             self.seek_bar.blockSignals(True)
             self.seek_bar.setValue(max(0, min(1000, pct * 10)))
             self.seek_bar.blockSignals(False)
@@ -5244,6 +5256,7 @@ class MainWindow(QMainWindow):
         return f"合成整条时间轴 · 分段 {n_hit}/{n} 命中，重渲 {n - n_hit} 段"
 
     def _on_comp_done(self, path: str):
+        streaming = getattr(self, "_comp_stream", False)
         self._comp_busy = False
         if hasattr(self, "stage"):
             self.stage.set_busy_text(None)
@@ -5253,6 +5266,12 @@ class MainWindow(QMainWindow):
         st = getattr(self, "_comp_stats", None)
         if st and st[1] > 1:
             note = f" · 本次渲染 {st[1] - st[0]}/{st[1]} 段"
+        if streaming:
+            # 边播边渲：画面早就在放了，这里只是把整条代理片收口，别再回调一次起播
+            self._comp_stream = False
+            self._stream_pending = None
+            self._on_status(f"预览全部渲好{note} · 之后拖动/重播即时")
+            return
         self._on_status(f"合成就绪 · {Path(path).name}{note}")
         cb, self._comp_then = self._comp_then, None
         if cb:
@@ -5268,8 +5287,13 @@ class MainWindow(QMainWindow):
         self.tl_stat.setText("合成失败")
         print("[compositor]", msg, file=sys.stderr)
 
-    def _ensure_composite(self, then):
-        """有缓存直接回调，否则后台 ffmpeg 渲染完再回调"""
+    def _ensure_composite(self, then, stream: bool = True):
+        """有缓存直接回调，否则后台 ffmpeg 渲染。
+
+        v0.8.18：默认走「边渲边播」—— 从播放头所在的那一块开始渲，第一块落地就先播，
+        剩下的块边渲边挂进 mpv 播放列表；等全部渲完再把整条代理片收口，之后拖动即时。
+        stream=False 只用于确实要等整条的场景（例如调用方需要一条完整文件）。
+        """
         if not self._comp_busy:
             fast = plain_preview_src(self.project)
             if fast is not None:
@@ -5295,8 +5319,78 @@ class MainWindow(QMainWindow):
         self._refresh_comp_stats()
         self._on_status(f"{self._comp_label} · 0%")
         if hasattr(self, "stage"):
-            self.stage.set_busy_text("正在生成预览 0%\n首播需要先渲一遍，之后拖动/重播都是即时")
-        self.comp.start(self.project)
+            txt = ("正在生成预览 0%\n第一段渲好就开播，不用等整条"
+                   if stream else "正在生成预览 0%\n首播需要先渲一遍，之后拖动/重播都是即时")
+            self.stage.set_busy_text(txt)
+        if stream:
+            self._stream_segs = self.comp.plan(self.project)
+            self._stream_played = False
+            self._stream_pending = None
+            self._comp_stream = True
+            self.comp.start(self.project, stream=True,
+                            from_frame=int(getattr(self.view, "playhead", 0)))
+        else:
+            self._comp_stream = False
+            self.comp.start(self.project)
+
+    def _seg_of_path(self, path: str):
+        segs = self._stream_segs or self.comp.plan(self.project)
+        for s in segs:
+            if str(s["path"]) == str(path):
+                return s
+        return None
+
+    def _on_seg_ready(self, path: str):
+        """某一块渲好了：第一次就开播，之后往播放列表里接着挂。"""
+        if not self._comp_stream:
+            return
+        seg = self._seg_of_path(path)
+        if seg is None:
+            return
+        fps = max(1, self._fps_now())
+        base = seg["t0"] / fps
+        p = getattr(getattr(self, "stage", None), "player", None)
+        if p is None:
+            return
+        if not self._stream_played:
+            self._stream_played = True
+            self._pmode = "timeline"
+            start = max(0.0, self.view.playhead / fps - base)
+            self.stage.set_busy_text(None)      # 揭掉"正在生成预览"，否则 mpv 子窗还藏着
+            if not self.stage.play_file(path, start, base=base):
+                self._on_status("预览装载失败（mpv 未就绪？）")
+                return
+            self._comp_then = None       # 已经在播了，finished 时不要再起播一次
+            self.stage._look_clip = None
+            self._sync_drag_target()
+            p.play()
+            self.play_btn.setEnabled(True)
+            self._comp_stats = (sum(1 for s in (self._stream_segs or []) if s["hit"]),
+                                len(self._stream_segs or []))
+            st = self._comp_stats
+            self._on_status(f"边渲边看 · 已就绪 {st[0]}/{st[1]} 段，后台继续渲")
+            return
+        p.append(path, base)
+        pend = self._stream_pending
+        if pend is not None and p.covers(pend):
+            p.seek_abs(pend)
+            self._stream_pending = None
+
+    def _player_seek(self, sec: float):
+        """时间轴模式下的 seek：分段播放要按工程绝对时间找段，没渲到的先记着。"""
+        p = getattr(getattr(self, "stage", None), "player", None)
+        if p is None or not p.ready:
+            return
+        if len(p.playlist_marks()) > 1 or (self._comp_stream and self._stream_played):
+            if p.covers(sec):
+                p.seek_abs(sec)
+                self._stream_pending = None
+            else:
+                # 这一段还没渲出来：画面先停在原处，等它渲好了自动跳过去
+                self._stream_pending = float(sec)
+                self._on_status("目标位置还在渲染 · 渲好自动跳过去")
+            return
+        p.seek(sec)
 
     def _refresh_comp_stats(self):
         """(已命中块数, 总块数)，供状态栏说明本次到底渲了几段"""
@@ -5326,10 +5420,10 @@ class MainWindow(QMainWindow):
 
     def toggle_composite_play(self):
         """供冒烟/外部调用：开始整条时间轴预览"""
-        if self._comp_busy:
-            return
         if self._pmode == "timeline" and self.stage._loaded and self.stage.player.ready:
             self.stage.player.toggle_play()
+            return
+        if self._comp_busy:
             return
         self._ensure_composite(self._play_timeline)
 
@@ -6346,7 +6440,7 @@ class MainWindow(QMainWindow):
         if not p.ready:
             return
         if self._pmode == "timeline" and self.stage._loaded:
-            p.seek(max(0.0, self.view.playhead / max(1, self._fps_now())))
+            self._player_seek(max(0.0, self.view.playhead / max(1, self._fps_now())))
         else:
             # 不用 p.step()：它内部重读 mpv time_pos，刚 seek 完可能读到旧的
             # 缓冲位置，导致步进只走几帧。用已对外的 position 做绝对 seek。
@@ -6394,6 +6488,10 @@ class MainWindow(QMainWindow):
                     self._sync_guard = False
 
     def _on_player_dur(self, dur: float):
+        if self._pmode == "timeline":
+            # v0.8.18：分段播放时 mpv 报的只是"已装载这几段"的长度，
+            # 时间轴的时长以工程为准，别让它把总时长越播越短
+            return
         if hasattr(self, "total_tc") and dur > 0:
             self.total_tc.setText(f"/ {fmt_tc(int(round(dur * self._fps_now())))}")
 
@@ -6419,7 +6517,7 @@ class MainWindow(QMainWindow):
     def _sync_seek_bar(self, frame: int):
         if not hasattr(self, "seek_bar") or self._seeking:
             return
-        if self._comp_busy:
+        if self._comp_busy and not (getattr(self, "_comp_stream", False) and self._stream_played):
             return                      # 渲染中进度条显示的是渲染百分比
         total = self._bar_total()
         if total <= 0:

@@ -96,7 +96,10 @@ def num(field: str, default: int = 0, lo: int = 0, hi: int = 10 ** 9) -> int:
 
     config.json 是给人手改的，写错一个字母不该让程序崩在上。
     """
-    raw = str(load().get(field, default) or "").strip().strip('"')
+    # v0.8.18 修：`0 or ""` 会把合法的 0 当成"没填"，一律退回 default ——
+    # preview_height=0（要原尺寸）这种设置等于按不动。空值/None 才算没填。
+    raw_val = load().get(field, default)
+    raw = "" if raw_val is None else str(raw_val).strip().strip('"')
     try:
         v = int(float(raw)) if raw else int(default)
     except Exception:              # noqa: BLE001
