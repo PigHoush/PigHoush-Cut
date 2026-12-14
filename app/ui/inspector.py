@@ -31,6 +31,7 @@ from ..engine.compositor import bloom_degrade_reason
 
 LAB_W = 44
 from .palette import P
+from .num_field import NumField          # v0.8.25 数字可拖可敲算式
 from .speed_curve import SpeedCurve, preset_icon
 from .scopes import MODES as SC_MODES, ScopeView
 from ..roots import ROOT  # noqa: E402  —— 打包后根目录由 exe 位置决定
@@ -145,6 +146,12 @@ NEUTRAL = {
     "border_w": 0.0, "shadow_blur": 0.0, "shadow_dx": 0.0, "shadow_dy": 0.0,
     "shadow_opacity": 0.0,
 }
+
+# v0.8.25 显示成百分比的参数：数字上写的 150 就是 150%，不是 1.5
+# （否则双击输入时「屏幕上写着 150%，框里却要填 1.5」，跟剪映手感相反）
+PERCENT_ATTRS = {"scale", "mask_x", "mask_y", "mask_w", "mask_h", "mask_feather",
+                 "mask_radius", "crop_x", "crop_y", "crop_w", "crop_h", "body_leg_y",
+                 "stab_rx", "stab_ry", "stab_rw", "stab_rh"}
 
 # 蒙版缺省：铺满、居中、10% 羽化；圆角半径按短边 15%
 MASK_DEFAULT = {"x": 0.5, "y": 0.5, "w": 0.9, "h": 0.9, "feather": 0.1,
@@ -266,7 +273,20 @@ class Row(QWidget):
             lay.addWidget(self.slider, 1)
         else:
             lay.addStretch(1)
-        self.val = _val(width=val_w)
+        # v0.8.25：可写参数的数字本身能拖、能双击敲算式（原来只是块只读文字）
+        if attr in PARAMS:
+            lo, hi, _f = PARAMS[attr]
+            _unit = 100.0 if attr in PERCENT_ATTRS else 1.0
+            self.val = NumField("—", val_w, fmt=_f, unit=_unit,
+                                step=(hi - lo) / SLIDER_STEPS * _unit,
+                                get=lambda: _value(self.attr, self.slider.value())
+                                if self.slider is not None else 0.0,
+                                put=self._type_value,
+                                begin=lambda: self._press() if self.slider is not None else None,
+                                end=lambda: self._release() if self.slider is not None else None,
+                                active=lambda: self.slider is not None and self.slider.isEnabled())
+        else:
+            self.val = _val(width=val_w)
         lay.addWidget(self.val)
 
         self.on_live = None      # callable(attr, value) —— 拖动中
@@ -320,6 +340,22 @@ class Row(QWidget):
         self.val.setText(_fmt(self.attr, v))
         if self.on_live:
             self.on_live(self.attr, v)
+
+    def _type_value(self, v: float):
+        """v0.8.25：拖数字 / 敲算式进来的值 —— 夹到范围内再落到滑杆上。
+
+        走 `slider.setValue()` 是为了复用 `_move`：画面实时跟、关键帧、撤销一条都不少；
+        撤销的起止由 NumField 的 begin/end（`_press` / `_release`）包住，一次拖拽 = 一条撤销。
+        """
+        if self.slider is None or self.attr not in PARAMS:
+            return
+        lo, hi, _ = PARAMS[self.attr]
+        v = max(lo, min(hi, float(v)))
+        pct = _pct(self.attr, v)
+        if pct != self.slider.value():
+            self.slider.setValue(pct)          # 触发 _move → on_live
+        else:
+            self.val.setText(_fmt(self.attr, v))   # 值没动也要刷新显示（算式可能改了精度）
 
     def _release(self):
         v = _value(self.attr, self.slider.value())

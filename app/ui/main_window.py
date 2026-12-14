@@ -7401,6 +7401,10 @@ def setup_app(app: QApplication):
     app.setStyle("Fusion")     # Fusion 尊重 palette，避免 Windows 原生样式的浅色底
     from PySide6.QtCore import QDir
     QDir.addSearchPath("pigcut", str(ROOT / "assets"))
+    # v0.8.25：对话框里的数字框统一接上「拖拽改值 / 敲算式 / 没焦点不吃滚轮」。
+    # 装在 QApplication 上，之后新建的任何 QSpinBox 都自动生效，不用逐个改调用点。
+    from . import num_field
+    num_field.install(app)
 
 
 def run():
