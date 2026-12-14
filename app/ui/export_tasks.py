@@ -18,6 +18,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QDialog, QHBoxLayout,
 from PySide6.QtWidgets import QPushButton
 
 from . import palette as pal
+from . import dlg_memo  # v0.8.24 弹窗记忆
 
 
 class ExportTasksDialog(QDialog):
@@ -74,6 +75,7 @@ class ExportTasksDialog(QDialog):
 
         self._rows: dict[str, dict] = {}
         self.sync([])
+        dlg_memo.remember(self, "tasks")   # v0.8.24 位置/尺寸记忆
 
     # ---------- 外部入口 ----------
     def sync(self, tasks: list[dict], out_dir: str | None = None) -> None:

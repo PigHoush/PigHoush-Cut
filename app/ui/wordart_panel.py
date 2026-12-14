@@ -14,6 +14,7 @@ from PySide6.QtWidgets import (QButtonGroup, QColorDialog, QDialog, QGridLayout,
                                QPushButton, QSlider, QToolButton, QVBoxLayout)
 
 from ..engine import wordart as wa
+from . import dlg_memo  # v0.8.24 弹窗记忆
 
 CELL_W = 146
 CELL_H = 100
@@ -187,6 +188,7 @@ class WordArtPicker(QDialog):
         lay.addLayout(btns)
 
         self.select("pop")
+        dlg_memo.remember(self, "wordart")   # v0.8.24 位置/尺寸记忆
 
     # ---------- 状态 ----------
     def text(self) -> str:

@@ -18,6 +18,7 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox,
 from ..engine.exporter import PROFILES, nvenc_available
 from ..model.project import FPS, fmt_tc
 from ..roots import ROOT  # noqa: E402  —— 打包后根目录由 exe 位置决定
+from . import dlg_memo
 
 # 剪映面板的"码率：推荐 / 更高 / 自定义"。三档都是平均码率（ABR），
 # 推荐与更高按分辨率算自动值，自定义用用户填的数。
@@ -118,6 +119,8 @@ class ExportDialog(QDialog):
         self.setWindowTitle("导出设置")
         self.setModal(True)
         self.setMinimumWidth(430)
+        self._memo = dlg_memo.memo("export")     # v0.8.24：位置 / 尺寸 / 上次的选项
+        self._out_dir_arg = str(out_dir) if out_dir else ""
 
         lay = QVBoxLayout(self)
         lay.setContentsMargins(18, 16, 18, 14)
@@ -324,6 +327,9 @@ class ExportDialog(QDialog):
         self.cb_range.setCurrentIndex(0)    # 自动：有入出点才只导那一段
         self._sync_output_mode()
         self._sync_quality_label()
+        self._restore_memo()            # v0.8.24：上次的目录 / 规格 / 选项
+        self._memo.remember(self)       # 关窗时把位置尺寸记下来
+        self.finished.connect(self._save_memo)
 
     # ---------------- 联动 ----------------
     def _pick_dir(self):
@@ -508,6 +514,67 @@ class ExportDialog(QDialog):
         self.hint.setText(f"将使用平均码率 {self._rate_mbps():.1f} Mbps"
                           f"（推荐 {sug:.1f} / 更高 {hi:.1f}）{extra}")
         self._sync_summary()
+
+    # ---------------- v0.8.24 弹窗记忆 ----------------
+    def _canvas_idx(self) -> int:
+        """工程画布在 RES 里的下标；找不到给 -1。"""
+        want = tuple(self.project.canvas()) if hasattr(self.project, "canvas") else (1920, 1080)
+        return next((i for i, (px, _n) in enumerate(RES) if tuple(px) == want), -1)
+
+    def _restore_memo(self):
+        m = self._memo
+        # 目录：上次导到哪，下次还开在哪；没记过才用调用方给的 / exports
+        d = m.get("out_dir", "")
+        if isinstance(d, str) and d.strip():
+            self.ed_dir.setText(d.strip())
+        # 纯偏好项：输出内容 / 容器 / 编码 / 画质 / 关键帧 / 音频 / 范围 / 平台 / GIF
+        for cb, name in ((self.cb_out, "out"), (self.cb_ctn, "ctn"),
+                         (self.cb_job, "job"), (self.cb_q, "q"),
+                         (self.cb_g, "gop"), (self.cb_a, "abr"),
+                         (self.cb_asr, "asr"), (self.cb_ach, "ach"),
+                         (self.cb_range, "range"), (self.cb_plat, "plat"),
+                         (self.cb_gif_w, "gif_w"), (self.cb_gif_fps, "gif_fps")):
+            m.restore_combo(cb, name)
+        # 分辨率 / 帧率：只有用户真改过才还原。上次存的值等于"上次工程推导出来的值"，
+        # 说明那次用户根本没动它；现在换了个竖屏工程，就该跟新工程走，不能把横屏硬套上去
+        last_res = m.get("res", -1)
+        if last_res is not None and last_res != m.get("res_canvas", -2):
+            idx = self.cb_res.findData(last_res)
+            if idx >= 0 and idx != self.cb_res.currentData():
+                self.cb_res.setCurrentIndex(idx)
+        if m.get("fps", -1) != m.get("fps_proj", -2):
+            idx = self.cb_fps.findData(m.get("fps", -1))
+            if idx >= 0:
+                self.cb_fps.setCurrentIndex(idx)
+        # 勾选：禁用中的项（没有字幕轨）不去盖工程推导出来的默认
+        m.restore_check(self.ck_audio, "audio_on")
+        if self.ck_sub.isEnabled():
+            m.restore_check(self.ck_sub, "burn_sub")
+        if self.ck_srt.isEnabled():
+            m.restore_check(self.ck_srt, "srt_out")
+        m.restore_check(self.ck_loud, "loudnorm")
+        v = m.get("custom_mbps", 0.0)
+        if v:
+            self._custom_mbps = round(float(v), 1)
+        self._sync_output_mode()
+        self._sync_quality_label()
+        self._sync_summary()
+
+    def _save_memo(self, *_):
+        m = self._memo
+        m.set("out_dir", self.ed_dir.text().strip())
+        m.save_all({"out": self.cb_out, "ctn": self.cb_ctn, "job": self.cb_job,
+                    "q": self.cb_q, "gop": self.cb_g, "abr": self.cb_a,
+                    "asr": self.cb_asr, "ach": self.cb_ach, "range": self.cb_range,
+                    "plat": self.cb_plat, "gif_w": self.cb_gif_w,
+                    "gif_fps": self.cb_gif_fps, "res": self.cb_res,
+                    "fps": self.cb_fps, "audio_on": self.ck_audio,
+                    "burn_sub": self.ck_sub, "srt_out": self.ck_srt,
+                    "loudnorm": self.ck_loud})
+        m.set("res_canvas", self._canvas_idx())
+        m.set("fps_proj", int(getattr(self.project, "fps", 25) or 25))
+        m.set("custom_mbps", float(self._custom_mbps))
+        m.qs.sync()
 
     # ---------------- 取值 ----------------
     def values(self) -> dict:

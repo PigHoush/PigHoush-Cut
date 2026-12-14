@@ -25,6 +25,7 @@ from ..engine.compound import RenderWorker, capture_inner
 from ..engine.compositor import CANVAS_H, CANVAS_W, Compositor
 from .preview import PreviewStage
 from .timeline import TimelineView
+from . import dlg_memo  # v0.8.24 弹窗记忆
 
 
 def label(text: str, name: str = "") -> QLabel:
@@ -161,6 +162,7 @@ class CompoundEditorDialog(QDialog):
         root_lay.addLayout(foot)
 
         self._render_still_at(0)
+        dlg_memo.remember(self, "compound")   # v0.8.24 位置/尺寸记忆
 
     # ---------- 预览 ----------
     def _on_playhead(self, frame: int, total: int):

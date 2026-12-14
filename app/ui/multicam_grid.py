@@ -26,6 +26,7 @@ from PySide6.QtWidgets import (QDialog, QGridLayout, QHBoxLayout, QLabel, QMenu,
 
 from .palette import P as PAL
 from ..roots import ROOT  # noqa: E402  —— 打包后根目录由 exe 位置决定
+from . import dlg_memo  # v0.8.24 弹窗记忆
 
 CELL_W = 320          # 单格抓帧宽度（px），高度按源比例
 GRID_CACHE = ROOT / "runtime" / "cache" / "_mcgrid"
@@ -307,6 +308,7 @@ class MulticamGridDialog(QDialog):
 
         self._update_tcs()
         self.reload()
+        dlg_memo.remember(self, "multicam")   # v0.8.24 位置/尺寸记忆
 
     # ---------- 头部 / 时间码 ----------
     def _head_text(self) -> str:

@@ -20,6 +20,7 @@ from PySide6.QtWidgets import (QCheckBox, QColorDialog, QComboBox, QDialog,
 
 from ..engine import subtitles as S
 from .palette import P
+from . import dlg_memo  # v0.8.24 弹窗记忆
 
 FONT_EXTS = (".ttf", ".otf", ".ttc")
 
@@ -200,6 +201,7 @@ class CaptionStyleDialog(QDialog):
         self.btn_reset.clicked.connect(lambda: self._apply_to_ui(dict(S.STYLE_DEFAULT)))
         bb.accepted.connect(self.accept)
         bb.rejected.connect(self.reject)
+        dlg_memo.remember(self, "caption")   # v0.8.24 位置/尺寸记忆
 
     # ---------- 字体 ----------
     def _reload_fonts(self) -> None:

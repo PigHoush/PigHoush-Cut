@@ -13,6 +13,7 @@ from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDialog,
 
 from .palette import P
 from ..engine import onset as onset_mod
+from . import dlg_memo  # v0.8.24 弹窗记忆
 
 
 class BeatDialog(QDialog):
@@ -155,6 +156,7 @@ class BeatDialog(QDialog):
         self.sens_slider.valueChanged.connect(lambda v: self.sens_val.setText(str(v)))
         self.mode_box.currentIndexChanged.connect(lambda _i: self._sync_mode())
         self._sync_mode()
+        dlg_memo.remember(self, "beat")   # v0.8.24 位置/尺寸记忆
 
     def mode(self) -> str:
         return str(self.mode_box.currentData() or "onset")

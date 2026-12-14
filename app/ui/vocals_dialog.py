@@ -15,6 +15,7 @@ from PySide6.QtWidgets import (QApplication, QDialog, QHBoxLayout, QLabel,
 
 from .palette import P
 from ..engine import vocals as V
+from . import dlg_memo  # v0.8.24 弹窗记忆
 
 
 class VocalsWorker(QThread):
@@ -125,6 +126,7 @@ class VocalsDialog(QDialog):
         if V.has_cache(key):
             self.stage.setText("已有缓存，点「开始分离」直接出结果")
             self.stage.setVisible(True)
+        dlg_memo.remember(self, "vocals")   # v0.8.24 位置/尺寸记忆
 
     # ------------------------------------------------------------ 交互
     def mode(self) -> str:

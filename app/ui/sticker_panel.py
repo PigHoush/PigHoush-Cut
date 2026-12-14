@@ -13,6 +13,7 @@ from PySide6.QtWidgets import (QDialog, QGridLayout, QHBoxLayout, QLabel, QLayou
                                QPushButton, QToolButton, QVBoxLayout, QWidget)
 
 from ..engine import stickers as stk
+from . import dlg_memo  # v0.8.24 弹窗记忆
 
 CELL = 74
 
@@ -89,6 +90,7 @@ class StickerPicker(QDialog):
         lay.addLayout(btns)
 
         self.select("arrow")
+        dlg_memo.remember(self, "sticker")   # v0.8.24 位置/尺寸记忆
 
     # ---------- 状态 ----------
     def spec(self) -> dict:
