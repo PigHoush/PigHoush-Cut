@@ -15,7 +15,8 @@ from PySide6.QtGui import (QBrush, QColor, QConicalGradient, QFontDatabase, QFon
                           QLinearGradient, QPainter, QPainterPath, QPen, QRadialGradient)
 from PySide6.QtWidgets import (QButtonGroup, QCheckBox, QComboBox, QFileDialog, QGridLayout,
                                QHBoxLayout, QInputDialog, QLabel, QLineEdit, QMessageBox,
-                               QPushButton, QSlider, QStyle, QToolButton, QVBoxLayout, QWidget)
+                               QPushButton, QSlider, QStackedWidget, QStyle, QToolButton,
+                               QVBoxLayout, QWidget)
 
 from ..model.project import (BLEND_CHOICES, CHROMA_DEFAULT, FX_NAMES, get_ui_fps, SPEED_PRESETS,
                              VOICE_PRESETS,
@@ -1681,6 +1682,7 @@ class Inspector(QWidget):
                                             self.crop_hint])
         self.crop_card.setVisible(False)
         lay.addWidget(self.crop_card)
+        self._build_pages(lay)      # v0.8.21：15 张卡按用途分成 4 个页签
         for r in self._crop_rows:
             r.before_of = self._crop_before
             r.on_commit = self._crop_commit
@@ -1697,6 +1699,88 @@ class Inspector(QWidget):
             r.on_live = self._live
             r.on_commit = self._commit
             r.before_of = self._model_value
+
+    # ---------- v0.8.21 属性页内分组：15 张卡分 4 页 ----------
+    # 以前一屏纵向堆到底：选一段视频要滚过字幕/贴纸/花字/批量那些用不上的卡才摸到裁剪。
+    # 现在按「会一起改的东西」分页，页签按钮沿用右栏 TabBtn 的样式（不新增 qss 类）。
+    _PAGES = (
+        ("基础", ("transform", "timing", "av", "blend_card")),
+        ("文字", ("caption_card", "text_card", "tts_card", "wordart_card",
+                  "sticker_card", "batch_card")),
+        ("效果", ("fx_card", "edge_card", "crop_card", "mask_card",
+                  "chroma_card", "xfade_card")),
+        ("智能", ("smart_card", "mc_card")),
+    )
+
+    def _build_pages(self, lay):
+        bar = QWidget()
+        bl = QHBoxLayout(bar)
+        bl.setContentsMargins(12, 8, 12, 8)
+        bl.setSpacing(2)
+        self._page_btns: list[QPushButton] = []
+        self._page_stack = QStackedWidget()
+        self._page_stack.setObjectName("InspPages")
+        self._pages: list[tuple] = []          # (名字, 按钮, 页, 卡列表)
+        self._page_of: dict[str, int] = {}     # 卡片属性名 → 页号
+        group = QButtonGroup(self)
+        for i, (name, attrs) in enumerate(self._PAGES):
+            page = QWidget()
+            pl = QVBoxLayout(page)
+            pl.setContentsMargins(0, 0, 0, 0)
+            pl.setSpacing(0)
+            cards = []
+            for a in attrs:
+                w = getattr(self, a, None)
+                if w is None:                  # 老版本没有这张卡时别炸
+                    continue
+                lay.removeWidget(w)            # 从原来的纵向堆里摘出来
+                pl.addWidget(w)
+                self._page_of[a] = i
+                cards.append(w)
+            pl.addStretch(1)
+            b = QPushButton(name)
+            b.setObjectName("TabBtn")
+            b.setCheckable(True)
+            b.setChecked(i == 0)
+            group.addButton(b, i)
+            bl.addWidget(b)
+            self._page_stack.addWidget(page)
+            self._pages.append((name, b, page, cards))
+            self._page_btns.append(b)
+        bl.addStretch(1)
+        group.idClicked.connect(self._switch_page)
+        self._page_group = group
+        wrap = QVBoxLayout()
+        wrap.setContentsMargins(0, 0, 0, 0)
+        wrap.setSpacing(0)
+        wrap.addWidget(bar)
+        wrap.addWidget(self._page_stack, 1)
+        lay.addLayout(wrap)
+        self._sync_pages()
+
+    def _switch_page(self, idx: int):
+        if not getattr(self, "_pages", None):
+            return
+        idx = max(0, min(int(idx), len(self._pages) - 1))
+        self._page_stack.setCurrentIndex(idx)
+        self._page_btns[idx].setChecked(True)
+
+    def _sync_pages(self):
+        """哪一页里一张卡都不显示，就把那个页签置灰（点不到空页）。
+
+        「基础」永远可点 —— 没选中片段时它是入口。
+        """
+        if not getattr(self, "_pages", None):
+            return
+        first_ok = None
+        for i, (_name, btn, _page, cards) in enumerate(self._pages):
+            vis = (i == 0) or any(not w.isHidden() for w in cards)
+            btn.setEnabled(vis)
+            if vis and first_ok is None:
+                first_ok = i
+        cur = self._page_stack.currentIndex()
+        if first_ok is not None and not self._page_btns[cur].isEnabled():
+            self._switch_page(first_ok)
 
     def _model_value(self, attr: str) -> float:
         return float(getattr(self._clip, attr)) if self._clip is not None else 0.0
@@ -3241,6 +3325,7 @@ class Inspector(QWidget):
             r.set("—", dim=True)
         self.hint.setText("在时间轴点选一段后显示参数" if not count
                           else "多选时不显示单段参数，改成单选查看")
+        self._sync_pages()          # v0.8.21：卡全收了，只留「基础」可点
 
     def refresh(self, clip: Clip | None, count: int = 0, clips: list | None = None):
         # v0.7.50 多选批量要拿到整组片段；老调用不传就退化成「不显示批量卡」
@@ -3494,6 +3579,7 @@ class Inspector(QWidget):
         self.d_dur.val.setToolTip(f"{clip.dur} 帧")
         self.d_in.set(fmt_tc(clip.src_in))
         self.d_out.set(fmt_tc(clip.src_in + clip.dur))
+        self._sync_pages()          # v0.8.21：按当前可见卡决定哪几个页签可点
 
 
 # ---------------------------------------------------------------------------

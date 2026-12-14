@@ -54,6 +54,9 @@ QWidget#CenterPanel { background: #0A0E13; }
 /* 属性页滚动容器：不要 Qt 默认的白底，否则深色主题右栏会整块发白 */
 QStackedWidget#RightStack { background: #0A0E13; }
 QScrollArea#InspScroll, QScrollArea#InspScroll > QWidget > QWidget { background: transparent; border: none; }
+/* v0.8.21 三栏可拖：分隔条只有 4px，hover 才亮，不抢眼 */
+QSplitter#BodySplit::handle:horizontal { background: #1B2530; width: 4px; margin: 0; }
+QSplitter#BodySplit::handle:horizontal:hover { background: #35D0BA; }
 
 QPushButton#TabBtn {
     background: transparent; border: none; border-bottom: 2px solid transparent;

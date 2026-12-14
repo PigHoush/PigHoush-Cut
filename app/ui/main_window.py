@@ -18,7 +18,7 @@ from PySide6.QtWidgets import (
     QDialogButtonBox, QFileDialog, QFrame,
     QHBoxLayout, QInputDialog, QLabel, QLineEdit, QMainWindow, QMenu, QMessageBox,
     QPlainTextEdit, QProgressDialog, QPushButton, QScrollArea, QSizePolicy,
-    QSlider, QStackedWidget,
+    QSlider, QSplitter, QStackedWidget,
     QTextEdit, QToolButton, QVBoxLayout, QWidget,
 )
 
@@ -865,14 +865,63 @@ class MainWindow(QMainWindow):
 
     # ---------- 主体 ----------
     def _body(self) -> QWidget:
+        """三栏 + 两条可拖分隔（v0.8.21）。
+
+        以前素材栏 288、检查器 322 都写死在面板里，窄屏时中间预览被挤，宽屏时
+        两边又一直很窄。换成 QSplitter 后随手能拖，宽度存 QSettings，下次开就原样。
+        """
         body = QWidget()
         lay = QHBoxLayout(body)
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(0)
-        lay.addWidget(self._left_panel())
-        lay.addWidget(self._center_panel(), 1)
-        lay.addWidget(self._right_panel())
+        self.split = QSplitter(Qt.Horizontal)
+        self.split.setObjectName("BodySplit")
+        self.split.setChildrenCollapsible(False)
+        self.split.setHandleWidth(4)
+        self.split.addWidget(self._left_panel())
+        self.split.addWidget(self._center_panel())
+        self.split.addWidget(self._right_panel())
+        self.split.setStretchFactor(0, 0)
+        self.split.setStretchFactor(1, 1)      # 只有中间那栏跟着窗口长
+        self.split.setStretchFactor(2, 0)
+        self.split.setSizes(self._split_sizes())
+        self.split.splitterMoved.connect(self._on_split_moved)
+        lay.addWidget(self.split)
         return body
+
+    def _split_sizes(self) -> list[int]:
+        """三栏初始宽度：优先用上次拖出来的（QSettings），否则 288 / 余下 / 322。"""
+        st = QSettings("PigHoush", "PigHoushCut")
+        try:
+            left = int(st.value("ui/split_left", 288))
+            right = int(st.value("ui/split_right", 322))
+        except (TypeError, ValueError):
+            left, right = 288, 322
+        left = max(220, min(520, left))
+        right = max(280, min(560, right))
+        total = max(1200, self.width() or 1680)
+        mid = max(420, total - left - right)
+        return [left, mid, right]
+
+    def _on_split_moved(self, _pos: int, _idx: int):
+        # 拖动过程不写盘，松手 400ms 后再存（避免一路刷 QSettings）
+        t = getattr(self, "_split_save_timer", None)
+        if t is None:
+            t = QTimer(self)
+            t.setSingleShot(True)
+            t.timeout.connect(self._save_split_sizes)
+            self._split_save_timer = t
+        t.start(400)
+
+    def _save_split_sizes(self):
+        if not hasattr(self, "split"):
+            return
+        sizes = self.split.sizes()
+        if len(sizes) < 3:
+            return
+        st = QSettings("PigHoush", "PigHoushCut")
+        st.setValue("ui/split_left", int(sizes[0]))
+        st.setValue("ui/split_right", int(sizes[2]))
 
     def _wave_for(self, clip) -> dict | None:
         """时间轴音频轨波形：第一次取盘（ffmpeg 解 PCM + 缓存），之后走内存"""
@@ -1192,7 +1241,9 @@ class MainWindow(QMainWindow):
     def _left_panel(self) -> QWidget:
         p = QWidget()
         p.setObjectName("LeftPanel")
-        p.setFixedWidth(288)
+        # v0.8.21：宽度改由中间那条 QSplitter 管（可拖），这里只给上下限
+        p.setMinimumWidth(220)
+        p.setMaximumWidth(520)
         lay = QVBoxLayout(p)
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(0)
@@ -4275,7 +4326,8 @@ class MainWindow(QMainWindow):
     def _right_panel(self) -> QWidget:
         p = QWidget()
         p.setObjectName("RightPanel")
-        p.setFixedWidth(322)
+        p.setMinimumWidth(280)
+        p.setMaximumWidth(560)
         lay = QVBoxLayout(p)
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(0)
@@ -4654,16 +4706,15 @@ class MainWindow(QMainWindow):
         bl.addWidget(self.tb_split)
         self.tb_del = icon_btn(0xE74D, 13, "删除选中片段（Del）")
         bl.addWidget(self.tb_del)
+        # v0.8.21：定格 / 贴纸 / 花字 / 踩点 这四个一次性动作挪进「工具」菜单，
+        # 工具条只留常按的。控件照旧创建（快捷键和冒烟脚本还按属性名找），只是不上条。
         self.tb_freeze = tbtn("定格", "定格：在播放头生成 3 秒静帧并顺延本轨后续", 44)
-        bl.addWidget(self.tb_freeze)
         # v0.7.42 贴纸 / 基础图形（剪映「贴纸 → 基础」）
         self.tb_sticker = tbtn("贴纸", "贴纸 / 基础图形：箭头、星形、对勾、气泡、编号圆…", 44)
         self.tb_sticker.clicked.connect(lambda: self.open_stickers())
-        bl.addWidget(self.tb_sticker)
         # v0.7.43 花字 / 艺术字（剪映「文字 → 花字」）
         self.tb_wordart = tbtn("花字", "花字 / 艺术字：金色、火焰、冰蓝、立体、霓虹发光…", 44)
         self.tb_wordart.clicked.connect(lambda: self.open_wordart())
-        bl.addWidget(self.tb_wordart)
         bl.addWidget(vline())
         self.tb_reverse = icon_btn(0xE72B, 14, "倒放：整段反向播放（右键菜单同款）")
         bl.addWidget(self.tb_reverse)
@@ -4703,7 +4754,6 @@ class MainWindow(QMainWindow):
         # v0.7.61 自动踩点：读 BGM 重音批量打标记（剪映「自动踩点」）
         self.beat_btn = tbtn("踩点", "自动踩点：读这条音频的重音打成标记点（灵敏度 / 最小间隔 / 上限可调）", 44)
         self.beat_btn.clicked.connect(self._auto_beats)
-        bl.addWidget(self.beat_btn)
         self.tb_search = icon_btn(0xE721, 13, "聚焦左栏搜索框")
         bl.addWidget(self.tb_search)
         self.tb_magnet = tbtn("磁吸", "主轨磁吸：删除主视频 / 人声片段后自动合拢空隙", 44,
@@ -4712,6 +4762,22 @@ class MainWindow(QMainWindow):
         self.tb_snap = tbtn("吸附", "自动吸附：拖动时吸附片段边缘 / 播放头 / 标记点", 44,
                             True, True)
         bl.addWidget(self.tb_snap)
+
+        # v0.8.21 「工具」▾：收拢一次性低频动作。原来 24 个控件挤在一条 50px 的条里，
+        # 找按钮全靠记位置；现在常按的留在条上，其余进这个菜单。
+        bl.addWidget(vline())
+        self.more_btn = tbtn("工具", "更多一次性动作：定格 / 贴纸 / 花字 / 自动踩点", 68)
+        self.more_btn.setToolTip("更多一次性动作：定格 / 贴纸 / 花字 / 自动踩点")
+        _tm = QMenu(self.more_btn)
+        for _b, _label in ((self.tb_freeze, "定格 3 秒"),
+                           (self.tb_sticker, "贴纸 / 基础图形"),
+                           (self.tb_wordart, "花字 / 艺术字"),
+                           (self.beat_btn, "自动踩点")):
+            _act = _tm.addAction(_label)
+            _act.setToolTip(_b.toolTip())
+            _act.triggered.connect(_b.click)
+        self.more_btn.setMenu(_tm)
+        bl.addWidget(self.more_btn)
 
         self.tb_undo.clicked.connect(lambda: self._undo_edit())
         self.tb_redo.clicked.connect(lambda: self._redo_edit())
@@ -6763,6 +6829,7 @@ class MainWindow(QMainWindow):
         except Exception:
             pass
         self._closing = True                # v0.7.96：关窗路上不再起新的静帧渲染
+        self._save_split_sizes()            # v0.8.21：记住三栏宽度
         try:
             tw = getattr(self, "_thumb_worker", None)
             if tw is not None:
