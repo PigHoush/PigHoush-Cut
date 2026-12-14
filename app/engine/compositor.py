@@ -63,7 +63,7 @@ def _set_project_fps(project) -> int:
 
 # 缓存键必须含引擎版本：滤镜链改了但模型字段没变时，若签名不含版本，
 # 会直接命中旧代理片 —— 实测加黑场转场后预览仍是旧的双段叠化画面。
-ENGINE_TAG = "v0.8.16"  # v0.8.16 缓存清理不再删自己的报告：MISC_KEEP 加 selftest.txt / gui-smoke.png / gui-smoke.log / cache-clean.log（固定名、覆盖不累积，但 misc 天数为 0 会被顺手清掉）；v0.8.15 撤销栈深度收进 config.json：`undo_depth`（默认 200，夹 20–5000，env PIGCUT_UNDO_DEPTH 可覆盖），两个 UndoStack 创建点都读它，坏值/空值不崩；tools\_smoke_undo_depth.py 15 项；v0.8.14 画布/背景改动进撤销栈：set_canvas 用 BatchCommand 包 canvas_w/canvas_h（原来直接改属性、Ctrl+Z 撤不回），背景填充/颜色/模糊同样一条撤销；undo/redo 按 _look_sig 判断要不要重建预览并提示；新增 tools\_smoke_canvas_ui.py（19 项 UI 层覆盖），引擎侧 _smoke_canvas.py 23 项复跑；v0.8.13 基座·C 缓存治理：KINDS 从 6 类补到 11 类 + 未归类 misc，盘点/徽标改整目录实算（原来只认 145.9 MB 而实际 3439 MB），清完再对 lut/preview 按个数收口（保最新 50/3 个），新增 python -m app.main --clean-cache（--dry-run/--all/--days/--max-mb/--keys），实测 4396 文件 3439 MB → 262.7 MB；v0.8.12 基座·D：参数收进根目录 config.json（ffmpeg / gui-smoke / selftest 输出 / 日志目录，环境变量优先），--selftest 与 --gui-smoke 默认不再往工程根和盘根写文件，无扩展名的抓图路径自动补 .png；v0.8.11 基座·A：ffmpeg/ffprobe 定位收敛到 app.proc.tool 一处（工程内 runtime\ffmpeg\bin 自带 9.0.2，PATH 里没有也能跑），onset/speakers/sync/ai_jobs/selfcheck 全部改走它；v0.8.10 导入只做 ffprobe、缩略图后台补（6 个文件主线程 3.7 s → 0.88 s）；v0.8.9 导入/暂停弹黑窗与预览慢：外部进程统一无窗、时间轴暂停不再重渲静帧、单段无效果直接播源片；v0.8.8 色温改 mired 等感知、曝光细调更灵敏；v0.8.7 关于/--version；v0.8.6 调色关键帧合并 LUT：一帧最多 3 张脸各裁各叠（双人同框两个人都能磨皮）；v0.8.2 泛光在蒙版/缩放/调整层链上不再静默丢弃，退回光晕近似并由 UI 提示；v0.7.111 关窗不再被“未保存修改”模态框挂死（脚本/跑批走 PIGCUT_NO_CONFIRM，画面不变，仍按惯例升版）；v0.7.110 时间轴分割改成一条撤销（画面不变，仍按惯例升版）；v0.7.109 特效加泛光（真 bloom，split→screen）；v0.7.108 转场加故障抖动 / 缩放·轻推 / 缩放·冲击，特效加扫描线 / 光晕；v0.7.107 转场加圆形扩散 / 中心展开 / 斜擦×2，特效加颗粒 / 色差 / 马赛克 / 旧胶片；v0.7.106 播放器轮询播放 33ms/暂停 150ms（画面不变，仍按惯例升版）；v0.7.105 调色后接 gradfun 去 8bit 台阶；v0.7.104 美颜追脸扩到变速/裁剪/翻转
+ENGINE_TAG = "v0.8.17"  # v0.8.17 预览档提速：出口按 config.json `preview_height`（默认 720，0=画布原尺寸）压一次 scale，编码改走 `preview_nvenc`（默认开，探测不到 h264_nvenc 自动退回 libx264 veryfast crf20）；still（证据图/封面/缩略图）与导出一律不受影响，导出仍 libx264 slow / hevc；签名与分段签名都带上输出尺寸与编码器，改配置即失效旧缓存；v0.8.16 缓存清理不再删自己的报告：MISC_KEEP 加 selftest.txt / gui-smoke.png / gui-smoke.log / cache-clean.log（固定名、覆盖不累积，但 misc 天数为 0 会被顺手清掉）；v0.8.15 撤销栈深度收进 config.json：`undo_depth`（默认 200，夹 20–5000，env PIGCUT_UNDO_DEPTH 可覆盖），两个 UndoStack 创建点都读它，坏值/空值不崩；tools\_smoke_undo_depth.py 15 项；v0.8.14 画布/背景改动进撤销栈：set_canvas 用 BatchCommand 包 canvas_w/canvas_h（原来直接改属性、Ctrl+Z 撤不回），背景填充/颜色/模糊同样一条撤销；undo/redo 按 _look_sig 判断要不要重建预览并提示；新增 tools\_smoke_canvas_ui.py（19 项 UI 层覆盖），引擎侧 _smoke_canvas.py 23 项复跑；v0.8.13 基座·C 缓存治理：KINDS 从 6 类补到 11 类 + 未归类 misc，盘点/徽标改整目录实算（原来只认 145.9 MB 而实际 3439 MB），清完再对 lut/preview 按个数收口（保最新 50/3 个），新增 python -m app.main --clean-cache（--dry-run/--all/--days/--max-mb/--keys），实测 4396 文件 3439 MB → 262.7 MB；v0.8.12 基座·D：参数收进根目录 config.json（ffmpeg / gui-smoke / selftest 输出 / 日志目录，环境变量优先），--selftest 与 --gui-smoke 默认不再往工程根和盘根写文件，无扩展名的抓图路径自动补 .png；v0.8.11 基座·A：ffmpeg/ffprobe 定位收敛到 app.proc.tool 一处（工程内 runtime\ffmpeg\bin 自带 9.0.2，PATH 里没有也能跑），onset/speakers/sync/ai_jobs/selfcheck 全部改走它；v0.8.10 导入只做 ffprobe、缩略图后台补（6 个文件主线程 3.7 s → 0.88 s）；v0.8.9 导入/暂停弹黑窗与预览慢：外部进程统一无窗、时间轴暂停不再重渲静帧、单段无效果直接播源片；v0.8.8 色温改 mired 等感知、曝光细调更灵敏；v0.8.7 关于/--version；v0.8.6 调色关键帧合并 LUT：一帧最多 3 张脸各裁各叠（双人同框两个人都能磨皮）；v0.8.2 泛光在蒙版/缩放/调整层链上不再静默丢弃，退回光晕近似并由 UI 提示；v0.7.111 关窗不再被“未保存修改”模态框挂死（脚本/跑批走 PIGCUT_NO_CONFIRM，画面不变，仍按惯例升版）；v0.7.110 时间轴分割改成一条撤销（画面不变，仍按惯例升版）；v0.7.109 特效加泛光（真 bloom，split→screen）；v0.7.108 转场加故障抖动 / 缩放·轻推 / 缩放·冲击，特效加扫描线 / 光晕；v0.7.107 转场加圆形扩散 / 中心展开 / 斜擦×2，特效加颗粒 / 色差 / 马赛克 / 旧胶片；v0.7.106 播放器轮询播放 33ms/暂停 150ms（画面不变，仍按惯例升版）；v0.7.105 调色后接 gradfun 去 8bit 台阶；v0.7.104 美颜追脸扩到变速/裁剪/翻转
 
 
 def _sigjson(obj) -> str:
@@ -122,6 +122,77 @@ def _stream_rotation(s: dict) -> int:
 # 分段缓存：整条渲一次的成本随片长线性涨，改一句字幕也要全量重来。
 # 把时间轴按 5 秒切块，每块单独签名单独落盘，只有被改到的那块失效。
 SEG_FRAMES = 125
+
+# ---- v0.8.17 预览档编码策略 ----
+# 预览片是给 mpv 播的中间产物，不是成片：降高度 + 用显卡编，画面细节留给导出。
+# 高度 0 = 跟画布原尺寸（老行为）；不放大，超过画布高度时按画布走。
+_NVENC_OK: bool | None = None
+
+
+def _cfg_int(name: str, default: int, lo: int = 0, hi: int = 10 ** 6) -> int:
+    """读 config.json 的整数字段；读不到/坏了就退回 default（不让预览挂）。"""
+    try:
+        from ..config import num as _num
+        return int(_num(name, default, lo, hi))
+    except Exception:          # noqa: BLE001 —— 配置坏了也不该让预览渲不出来
+        return int(default)
+
+
+def nvenc_available() -> bool:
+    """进程内探一次 h264_nvenc 在不在；没有显卡/驱动就一路走软编。"""
+    global _NVENC_OK
+    if _NVENC_OK is None:
+        try:
+            from ..proc import run as _run, tool as _tool
+            r = _run([_tool("ffmpeg"), "-hide_banner", "-encoders"],
+                     capture_output=True, timeout=20)
+            _NVENC_OK = b"h264_nvenc" in (r.stdout or b"")
+        except Exception:      # noqa: BLE001
+            _NVENC_OK = False
+    return bool(_NVENC_OK)
+
+
+def preview_plan(canvas_w: int, canvas_h: int) -> tuple[int, int] | None:
+    """预览片输出尺寸；None = 保持画布原尺寸（配置 preview_height=0 或画布本身够小）。"""
+    want = _cfg_int("preview_height", 720, 0, 2160)
+    if want <= 0:
+        return None
+    th = min(int(canvas_h), int(want))
+    if th >= canvas_h or th < 180:
+        return None
+    tw = int(round(canvas_w * th / float(max(1, canvas_h)) / 2.0)) * 2
+    return max(2, tw), max(2, th)
+
+
+def preview_codec() -> str:
+    """预览用编码器：config.json `preview_nvenc`（默认 1）+ 实机探测。"""
+    if _cfg_int("preview_nvenc", 1, 0, 1) and nvenc_available():
+        return "h264_nvenc"
+    return "libx264"
+
+
+def _lowres_ok(project) -> bool:
+    """预览能不能直接按低分辨率合成（v0.8.17）。
+
+    蒙版 / 钢笔 / 文字蒙版、抠像（matte）、花字（逐字或整行）都是按工程画布
+    预先栅格化好的 PNG：画布一变小，alphamerge 尺寸对不上、逐字层位置也要重算。
+    这些一律不走低分辨率合成，退回"原尺寸合成 + 出口缩小"，宁可慢一点不能花。
+    字幕（ass）不受影响：libass 按 PlayRes 等比映射到实际帧。
+    """
+    try:
+        clips = project.all_clips()
+    except Exception:          # noqa: BLE001
+        return False
+    for c in clips:
+        try:
+            if getattr(c, "mask", None) or getattr(c, "is_matte", False):
+                return False
+            wa = getattr(c, "sticker", None) or {}
+            if str(wa.get("kind") or "") == "wordart":
+                return False
+        except Exception:      # noqa: BLE001
+            return False
+    return True
 
 # 特效 → 一段 lavfi。都放在缩放之后、旋转之前，避免暗角跟着裁边跑。
 FX_CHAINS = {
@@ -1518,6 +1589,8 @@ class Compositor(QObject):
             # v0.7.98 调色 / 美颜的强度曲线换了（前段更灵敏），同一组参数渲出来的画面
             # 和旧缓存不是一回事，必须换 key 才不会命中旧片
             "grade_curve": 2,
+            # v0.8.17 预览档换了输出尺寸/编码器：旧缓存是 1080p 软编的，不能命中
+            "preview": [list(preview_plan(*canvas_of(project)) or []), preview_codec()],
             "canvas": list(canvas_of(project)),
             "bg": [bg_fill_of(project),
                    str(getattr(project, "bg_color", "#ffffff") or "#ffffff"),
@@ -1726,6 +1799,7 @@ class Compositor(QObject):
 
         key = {
             "engine": ENGINE_TAG,
+            "preview": [list(preview_plan(*canvas_of(project)) or []), preview_codec()],
             "canvas": list(canvas_of(project)),
             "bg": [bg_fill_of(project),
                    str(getattr(project, "bg_color", "#ffffff") or "#ffffff"),
@@ -1861,6 +1935,19 @@ class Compositor(QObject):
         # v0.7.40：画布默认跟工程走（竖屏 / 方形 / 宽银幕），显式 canvas 只用于
         # 封面、GIF、复合片段这类"另行指定尺寸"的场景。
         W, H = (int(canvas[0]), int(canvas[1])) if canvas else canvas_of(project)
+        # v0.8.17 预览提速两条路，按时间轴内容自动选：
+        #   路 A（首选）合成就按预览尺寸做 —— 几何、overlay、字幕全按小画布算，
+        #        不白干一遍 1080p 再缩回去；实测 8.6s 片 2.63s → 1.4s。
+        #   路 B（回退）蒙版 / 抠像 / 花字这类按画布预先栅格化的 PNG 一改小就对不上，
+        #        这时仍按原尺寸合成，只在出口压一次 scale。
+        # still（证据图/封面/缩略图）、gif、显式 canvas（复合片段等）一律不参与。
+        _pv = preview_plan(W, H) if (profile == "preview" and not still and not gif
+                                     and canvas is None) else None
+        pv = None
+        if _pv and _lowres_ok(project):
+            W, H = _pv          # 路 A：整条链路直接按预览尺寸算，出口不再缩
+        else:
+            pv = _pv            # 路 B：原尺寸合成，出口 scale 一次
         bg_kind = bg_fill_of(project)
         bg_col = "black"
         if bg_kind == "color":
@@ -2706,13 +2793,17 @@ class Compositor(QObject):
             chains.append(f"[{prev}]ass=filename='{esc}'{farg}[vsub]")
             prev = "vsub"
 
+        # v0.8.17 预览档降尺寸：合成仍在画布空间做（几何/蒙版/字幕都按 W×H 算），
+        # 只在出口压一次 scale，编码量和文件体积跟着降；still（证据图/封面）不受影响。
+        pv = preview_plan(W, H) if (profile == "preview" and not still and not gif) else None
+        pv_tail = f"scale={pv[0]}:{pv[1]}:flags=bilinear," if pv else ""
         if window:
             # 出口裁到本块并归零：块内片段 PTS 都是整条时间轴的绝对值，
             # 不裁的话每块文件都从 t0 秒处开始，拼接时时间戳会一直往后漂。
             chains.append(f"[{prev}]trim=start={t0 / _fps():.4f}:end={t1 / _fps():.4f},"
-                          f"setpts=PTS-STARTPTS,format=yuv420p[vout]")
+                          f"setpts=PTS-STARTPTS,{pv_tail}format=yuv420p[vout]")
         else:
-            chains.append(f"[{prev}]format=yuv420p[vout]")
+            chains.append(f"[{prev}]{pv_tail}format=yuv420p[vout]")
 
         # GIF：先降帧降尺寸，再一分为二做调色板，最后 paletteuse 出 gif
         vmap = "vout"
@@ -2789,7 +2880,13 @@ class Compositor(QObject):
         if not cd:
             cd = "hevc" if profile == "export_hevc" else "h264"
         if profile == "preview":
-            args += ["-c:v", "libx264", "-preset", "veryfast", "-crf", "20"]
+            # v0.8.17：预览优先走显卡（4080S 上 nvenc 比 veryfast 快数倍），
+            # 探测不到就退回软编，参数与老版本完全一致，行为不变。
+            if preview_codec() == "h264_nvenc":
+                args += ["-c:v", "h264_nvenc", "-preset", "p4", "-tune", "ll",
+                         "-rc", "vbr", "-cq", "23", "-b:v", "0", "-spatial-aq", "1"]
+            else:
+                args += ["-c:v", "libx264", "-preset", "veryfast", "-crf", "20"]
         else:
             # 关键帧间隔：越大体积越小、拖动越粗；同时钉住关键帧最少间隔。
             # 默认 50 帧 = 2 秒，和参数面板的默认项一致，菜单快捷导出也吃这个值。

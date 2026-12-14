@@ -11,6 +11,8 @@
 - `cache_keep_days`   `--clean-cache` 的天数（0 = 用各类默认：分段/预览/未归类 7 天，其余 30 天）
 - `cache_max_mb`      缓存体积上限（0 = 不限；超了从最旧的孤儿文件删）
 - `undo_depth`        撤销栈深度（默认 200；夹到 20–5000，太小会一剪就丢历史）
+- `preview_height`    预览片输出高度（默认 720；0 = 跟画布原尺寸，不会放大）
+- `preview_nvenc`     预览是否用显卡编码（默认 0）：720p 短片实测 nvenc 反而慢 0.1s、文件大 60%（每段都要重建编码器），软编 veryfast 已经够快；成片很长/特效很重时改 1 试试
 """
 from __future__ import annotations
 
@@ -28,6 +30,8 @@ DEFAULTS = {
     "cache_keep_days": 0,
     "cache_max_mb": 0,
     "undo_depth": 200,
+    "preview_height": 720,
+    "preview_nvenc": 0,
 }
 
 ENV_MAP = {
@@ -38,6 +42,8 @@ ENV_MAP = {
     "PIGCUT_CACHE_KEEP_DAYS": "cache_keep_days",
     "PIGCUT_CACHE_MAX_MB": "cache_max_mb",
     "PIGCUT_UNDO_DEPTH": "undo_depth",
+    "PIGCUT_PREVIEW_HEIGHT": "preview_height",
+    "PIGCUT_PREVIEW_NVENC": "preview_nvenc",
 }
 
 
