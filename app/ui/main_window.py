@@ -4338,11 +4338,19 @@ class MainWindow(QMainWindow):
         lay.setSpacing(0)
 
         tabs = QWidget()
+        # v0.8.32：七颗按钮要塞进最窄 280 px 的右栏，左右留白和内边距都比原来收一点
+        tabs.setObjectName("RightTabsBar")
+        tabs.setStyleSheet(
+            "QWidget#RightTabsBar QPushButton{padding-left:4px;padding-right:4px;}")
         tl = QHBoxLayout(tabs)
-        tl.setContentsMargins(12, 10, 12, 0)
-        tl.setSpacing(2)
+        tl.setContentsMargins(8, 10, 8, 0)
+        tl.setSpacing(1)
         self.right_tabs = QButtonGroup(tabs)
-        for i, name in enumerate(["属性", "调色", "音频", "AI"]):
+        # v0.8.32：原来这里是「属性/调色/音频/AI」四个一级页签，点「属性」进去还有一排
+        # 「基础/文字/效果/智能」—— 两排八颗按钮看着像平级，还白吃 43 px 高度。
+        # 现在合成一排七颗：属性面板那四页直接提到第一层。
+        self._flat_names = ["基础", "文字", "效果", "智能", "调色", "音频", "AI"]
+        for i, name in enumerate(self._flat_names):
             b = QPushButton(name)
             b.setObjectName("TabBtn")
             b.setCheckable(True)
@@ -4423,13 +4431,60 @@ class MainWindow(QMainWindow):
         self.right_stack.addWidget(self.grade_scroll)  # 1 调色（v0.7.60 改成滚动容器）
         self.right_stack.addWidget(self.audio)         # 2 音频
         self.right_stack.addWidget(cw)                 # 3 AI
-        self.right_tabs.idClicked.connect(self._switch_right)
+        self.right_tabs.idClicked.connect(self._switch_flat)
+        # 属性面板那四页不再自己画页签条；哪页该置灰由它回报，这里同步到顶上按钮
+        self.inspector.pagesEnabledChanged.connect(self._on_pages_enabled)
         lay.addWidget(self.right_stack, 1)
         return p
 
-    def _switch_right(self, idx: int):
-        self.right_stack.setCurrentIndex(int(idx))
+    def _on_pages_enabled(self, flags):
+        """属性面板回报「哪几页有卡可看」，把顶上对应的页签跟着置灰
+
+        注意防递归：切页会触发 inspector.refresh() → _sync_pages() → 再回报一次，
+        不设闸就会来回弹页（实测会卡死在 refresh 里）。
+        """
+        if getattr(self, "_in_pages_sync", False):
+            return
+        self._in_pages_sync = True
+        try:
+            for i, ok in enumerate(list(flags or [])[:4]):
+                b = self.right_tabs.button(i)
+                if b is not None:
+                    b.setEnabled(bool(ok))
+            cur = self.right_tabs.checkedId()
+            if 0 <= cur < 4 and not self.right_tabs.button(cur).isEnabled():
+                for i in range(4):
+                    if self.right_tabs.button(i).isEnabled():
+                        self._switch_flat(i)
+                        break
+        finally:
+            self._in_pages_sync = False
+
+    def _switch_flat(self, idx: int):
+        """v0.8.32 七颗平级页签：0–3 是属性面板的四页，4 调色 / 5 音频 / 6 AI"""
+        idx = int(idx)
+        b = self.right_tabs.button(idx)
+        if b is not None:
+            b.setChecked(True)
+        if 0 <= idx <= 3:
+            self.right_stack.setCurrentIndex(0)
+            self.inspector._switch_page(idx)
+        else:
+            self.right_stack.setCurrentIndex(idx - 3)
         self._refresh_side()
+
+    def _switch_right(self, idx: int):
+        """老的「属性/调色/音频/AI」四页入口（命令行、脚本、快捷键还在用），
+        翻译成上面那排七颗的编号。0 = 属性（保留当前内层页）。"""
+        idx = int(idx)
+        if idx == 0:
+            self._switch_flat(self.inspector._page_stack.currentIndex())
+        elif idx == 1:
+            self._switch_flat(4)     # 调色
+        elif idx == 2:
+            self._switch_flat(5)     # 音频
+        else:
+            self._switch_flat(6)     # AI
 
     def _refresh_side(self):
         """一次刷新右栏三页（属性 / 调色 / 音频），保证切页时值是最新的"""
@@ -4477,7 +4532,7 @@ class MainWindow(QMainWindow):
 
     def _on_ai_job(self, key: str):
         if hasattr(self, "right_tabs"):
-            self.right_tabs.button(3).click()     # 任务在哪跑就在哪看，先切到 AI 页
+            self._switch_flat(6)                  # 任务在哪跑就在哪看，先切到 AI 页
         spec = next((j for j in AI_JOBS if j[0] == key), None)
         if spec is None:
             return
@@ -7516,10 +7571,7 @@ def run():
     if shot and shot_ui in ("grade", "audio", "ai"):
         idx = {"grade": 1, "audio": 2, "ai": 3}[shot_ui]
         try:
-            btn = win.right_tabs.button(idx)
-            if btn is not None:
-                btn.setChecked(True)
-            win._switch_right(idx)
+            win._switch_right(idx)      # v0.8.32：勾选也由它一起做（页签编号变了）
         except Exception:
             pass
         app.processEvents()

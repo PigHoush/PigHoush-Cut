@@ -906,6 +906,9 @@ class Inspector(QWidget):
     maskEditToggled = Signal(object, bool) # v0.7.51 钢笔蒙版：片段, 是否进入画点模式
     maskShapeKf = Signal(object, str)      # v0.7.75 形状关键帧：片段, add / del / clear
     maskSmoothToggled = Signal(bool)       # v0.7.68 钢笔曲线段：预览切平滑/折线
+    # v0.8.32：内层页签条不再自己显示，改由右栏那一排统一管（8 个按钮变 7 个）。
+    # 哪一页「一张卡都不显示」就在这里告诉外面，让外面的按钮跟着置灰。
+    pagesEnabledChanged = Signal(list)
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -1057,7 +1060,9 @@ class Inspector(QWidget):
             self.ease_box.addItem(name, code)
         self.ease_box.currentIndexChanged.connect(self._kf_ease_changed)
         self.ease_row = _wrap_row("缓动", self.ease_box)
-        self.transform = Card("变换", [self.t_pos, self.t_x, self.t_y2,
+        # v0.8.32：「位置 0 X / 0 Y」那一行和下面的 X / Y 滑块说的是同一个数
+        # （滑块右侧本来就写着 px），两行摆着只是重复；去掉这一行，基础页再省 26 px。
+        self.transform = Card("变换", [self.t_x, self.t_y2,
                                        self.t_scale, self.t_rot, self.ease_row])
         lay.addWidget(self.transform)
 
@@ -1760,7 +1765,7 @@ class Inspector(QWidget):
                                             self.crop_hint])
         self.crop_card.setVisible(False)
         lay.addWidget(self.crop_card)
-        self._build_pages(lay)      # v0.8.21：15 张卡按用途分成 4 个页签
+        self._build_pages(lay, with_bar=False)   # v0.8.32：页签搬到右栏顶上，不再自带一条
         for r in self._crop_rows:
             r.before_of = self._crop_before
             r.on_commit = self._crop_commit
@@ -1790,15 +1795,24 @@ class Inspector(QWidget):
         ("智能", ("smart_card", "mc_card")),
     )
 
-    def _build_pages(self, lay):
+    def _build_pages(self, lay, with_bar: bool = True):
         # v0.8.30：这层页签是「属性」大页里的二级分类，和顶上「属性/调色/音频/AI」
         # 那排一级页签原来长得一模一样、还紧挨着，看着像 8 个平级按钮。
         # 给二级条加一条底槽（比卡片底色更深）+ 上下细线，一眼能看出层级。
-        bar = QFrame()
-        bar.setObjectName("InspPagesBar")
-        bar.setStyleSheet(
-            f"QFrame#InspPagesBar{{background:{P['card_soft']};"
-            f"border-bottom:1px solid {P['card_line']};}}")
+        # v0.8.32：再进一步 —— 二级条整条不显示了（with_bar=False）。右栏顶部那一排
+        # 直接把「基础/文字/效果/智能」和「调色/音频/AI」并成 7 个平级页签，
+        # 少一排按钮、少 43 px 高度，基础页在小窗里也能一屏放下。
+        # 按钮还是要建（置灰/勾选/快捷键都靠它），只是塞进一个隐藏容器里。
+        if with_bar:
+            bar = QFrame()
+            bar.setObjectName("InspPagesBar")
+            bar.setStyleSheet(
+                f"QFrame#InspPagesBar{{background:{P['card_soft']};"
+                f"border-bottom:1px solid {P['card_line']};}}")
+        else:
+            bar = QWidget()
+            bar.setObjectName("InspPagesBar")
+            bar.setVisible(False)
         bl = QHBoxLayout(bar)
         bl.setContentsMargins(10, 6, 10, 6)
         bl.setSpacing(2)
@@ -1842,9 +1856,14 @@ class Inspector(QWidget):
         wrap = QVBoxLayout()
         wrap.setContentsMargins(0, 0, 0, 0)
         wrap.setSpacing(0)
-        wrap.addWidget(bar)
+        if with_bar:
+            wrap.addWidget(bar)
+        else:
+            # 隐藏的按钮容器还是要挂到 self 上，_page_btns 的 parent 才在
+            bar.setParent(self)
         wrap.addWidget(self._page_stack, 1)
         lay.addLayout(wrap)
+        self.page_names = [n for n, _a in self._PAGES]
         self._sync_pages()
 
     def _switch_page(self, idx: int):
@@ -1899,11 +1918,15 @@ class Inspector(QWidget):
         if not getattr(self, "_pages", None):
             return
         first_ok = None
+        enabled: list[bool] = []
         for i, (_name, btn, _page, cards) in enumerate(self._pages):
             vis = (i == 0) or any(not w.isHidden() for w in cards)
             btn.setEnabled(vis)
+            enabled.append(bool(vis))
             if vis and first_ok is None:
                 first_ok = i
+        # v0.8.32：页签条搬去右栏顶上了，谁该置灰得通知外面
+        self.pagesEnabledChanged.emit(enabled)
         cur = self._page_stack.currentIndex()
         if first_ok is not None and not self._page_btns[cur].isEnabled():
             self._switch_page(first_ok)
