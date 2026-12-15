@@ -21,6 +21,7 @@ API_VERSION = 1
 # 写盘失败、otio 坏了这类"不怪客户端"的错，用 500 而不是硬塞 422
 HTTP_OF = {
     "bad_token": 401,
+    "forbidden": 403,        # v0.8.43：面板里关掉了「允许 AI 修改工程」
     "bad_request": 400,
     "not_found": 404,
     "busy": 409,

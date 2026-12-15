@@ -68,6 +68,7 @@ tools/_*.txt
 !tools/_test_api_v2.py
 !tools/_test_mcp.py
 !tools/_test_pipeline.py
+!tools/_test_api_live.py
 !tools/_pigsites/sitecustomize.py
 
 # ---------- 个人环境 ----------

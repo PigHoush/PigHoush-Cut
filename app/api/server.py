@@ -12,6 +12,7 @@
 """
 from __future__ import annotations
 
+import copy
 import json
 import os
 import secrets
@@ -98,10 +99,9 @@ def save_with_backup(project, media, path) -> Path:
 
 
 class ApiServer:
-    def __init__(self, root: Path, project_path: Path, port: int = 8765,
-                 token: str = "", extra_roots=None):
+    def __init__(self, root: Path, project_path: Path | None = None, port: int = 8765,
+                 token: str = "", extra_roots=None, live=None):
         self.root = Path(root)
-        self.project_path = Path(project_path)
         self.token = token
         cfg = config.load()
         raw_extra = cfg.get("api_extra_roots") or []
@@ -111,7 +111,13 @@ class ApiServer:
                      if x.strip()]
         self.extra_roots = [str(x) for x in raw_extra] + env_extra + \
                            [str(x) for x in (extra_roots or [])]
-        self.project, self.media, self.relinked = otio.load_bundle(self.project_path)
+        if project_path is None:                # v0.8.43：GUI 内挂模式，工程由 live 提供
+            from ..model.project import empty_project
+            self.project, self.media, self.relinked = empty_project("未命名工程"), [], []
+            self.project_path = self.root / "runtime" / "cache" / "api_live.otio"
+        else:
+            self.project_path = Path(project_path)
+            self.project, self.media, self.relinked = otio.load_bundle(self.project_path)
         self._write_lock = threading.Lock()
         self._save_lock = threading.Lock()
         self._seen: dict[str, tuple[int, dict]] = {}
@@ -119,15 +125,54 @@ class ApiServer:
         self._job_seq = 0
         self._job_lock = threading.Lock()
         self._render_busy = threading.Lock()
+        # v0.8.43：GUI 内挂（app\ui\api_panel.py 把它挂上来），读写对象换成 GUI 里
+        # 正在编辑的那份工程；None = 老行为（自己 load 一份工程文件）
+        self.live = None
+        self.allow_write = True          # GUI 面板的「允许 AI 修改工程」闸门
         # 抽帧：单锁 + 1 次/秒（ffmpeg 一次一帧，别让它把机器打满）
         self._frame_lock = threading.Lock()
         self._last_frame_at = 0.0
         self.frames_dir = self.root / "runtime" / "cache" / "api_frames"
         self.analysis_dir = self.root / "runtime" / "cache" / "api_analysis"
+        if live is not None:                   # v0.8.43：构造时就挂上 GUI 那份工程
+            self.attach_live(live)
+
+    # -------------------------------------------------- GUI 内挂
+    def attach_live(self, bridge) -> None:
+        """v0.8.43：把服务挂到 GUI 里正在编辑的工程上（不再自己 load 一份文件）。
+
+        bridge 由 `app\\ui\\api_panel.py` 实现，至少要有 project() / media() /
+        path() / snapshot() / apply()；`apply()` 会把整批 ops 放到 GUI 线程跑，
+        跑完顺手压一条可撤销的整工程快照（Ctrl+Z 一次回退）。
+        """
+        self.live = bridge
+        self.project = bridge.project()
+        self.media = bridge.media()
+        p = bridge.path()
+        self.project_path = Path(p) if p else (self.root / "runtime" / "cache" / "api_live.otio")
+
+    def _live_path(self) -> str:
+        if self.live is not None:
+            return str(self.live.path() or self.project_path)
+        return str(self.project_path)
+
+    def _proj_copy(self):
+        """渲染/抽帧/分析用的只读副本：内挂模式下先在 GUI 线程抓一份快照，
+        免得后台线程和用户手上的编辑动同一棵树。"""
+        if self.live is not None:
+            return self.live.snapshot()
+        with self._write_lock:
+            return copy.deepcopy(self.project)
 
     # -------------------------------------------------- 工程读写
     def save(self) -> None:
-        """先备份再落盘（备份失败就不写，宁可报错也不覆盖唯一的那份工程）。"""
+        """先备份再落盘（备份失败就不写，宁可报错也不覆盖唯一的那份工程）。
+
+        内挂模式下不落盘：工程归 GUI，落盘走用户的「保存」（Ctrl+S），
+        接口只在内存里改 + 标脏，免得把用户还没保存的版本悄悄覆盖掉。
+        """
+        if self.live is not None:
+            return
         with self._save_lock:
             try:
                 save_with_backup(self.project, self.media, self.project_path)
@@ -175,24 +220,31 @@ class ApiServer:
         if not self._token_ok(headers):
             raise ApiError("bad_token", "令牌缺失或不匹配（请求头 X-PigCut-Token）")
         if path == "/v1/state" and method == "GET":
-            return 200, state_summary(self.project, str(self.project_path),
-                                      full=query.get("full") in ("1", "true"),
-                                      limit=int(query.get("limit") or 0),
-                                      cursor=int(query.get("cursor") or 0)), "application/json"
+            def _state():
+                return state_summary(self.project, self._live_path(),
+                                     full=query.get("full") in ("1", "true"),
+                                     limit=int(query.get("limit") or 0),
+                                     cursor=int(query.get("cursor") or 0))
+            return 200, (self.live.run(_state) if self.live is not None else _state()), \
+                "application/json"
         if path.startswith("/v1/clip/") and method == "GET":
             cid = path.rsplit("/", 1)[-1]
             if not cid.isdigit():
                 raise ApiError("bad_request", f"clip id 要是整数：{cid}", {"field": "clip_id"})
-            c = self.project.find_clip(int(cid))
+            find = lambda: self.project.find_clip(int(cid))       # noqa: E731
+            c = self.live.run(find) if self.live is not None else find()
             if c is None:
                 raise ApiError("not_found", f"没有这个片段：{cid}", {"field": "clip_id", "value": int(cid)})
             return 200, {"ok": True, "clip": clip_full(c)}, "application/json"
         if path == "/v1/media" and method == "GET":
-            rows = []
-            for m in (self.media or []):
-                src = str(getattr(m, "src", "") or "")
-                rows.append({"path": src, "name": m.name, "kind": m.kind,
-                             "dur": int(m.dur), "exists": bool(src and Path(src).exists())})
+            def _rows():
+                out = []
+                for m in (self.media or []):
+                    src = str(getattr(m, "src", "") or "")
+                    out.append({"path": src, "name": m.name, "kind": m.kind,
+                                "dur": int(m.dur), "exists": bool(src and Path(src).exists())})
+                return out
+            rows = self.live.run(_rows) if self.live is not None else _rows()
             return 200, {"ok": True, "items": rows, "count": len(rows)}, "application/json"
         if path == "/v1/frame" and method == "GET":
             return self._frame(query)
@@ -245,15 +297,30 @@ class ApiServer:
         if rid and rid in self._seen:
             return self._seen[rid][1]
         dry = bool(data.get("dry_run"))
+        if not dry and not getattr(self, "allow_write", True):
+            raise ApiError("forbidden",
+                           "接口这次是只读的：GUI 面板里「允许 AI 修改工程」没勾上", {})
         if not self._write_lock.acquire(blocking=False):
             raise ApiError("busy", "另一批 ops 正在写工程，稍后重试", {})
         try:
-            res = apply_ops(self.project, data.get("ops"), dry_run=dry,
-                            root=self.root, extra_roots=self.extra_roots,
-                            path=str(self.project_path))
+            if self.live is not None:
+                # 内挂：整批放到 GUI 线程跑，跑完压一条可撤销的整工程快照
+                res = self.live.apply(data.get("ops"), dry_run=dry,
+                                      root=self.root, extra_roots=self.extra_roots,
+                                      path=self._live_path())
+            else:
+                res = apply_ops(self.project, data.get("ops"), dry_run=dry,
+                                root=self.root, extra_roots=self.extra_roots,
+                                path=str(self.project_path))
             if not dry:
                 self.save()
-                res["state"] = state_summary(self.project, str(self.project_path))
+                if self.live is not None:
+                    res["saved"] = False        # 落盘归用户（Ctrl+S）
+                    # 读态也在 GUI 线程做：别在用户拖动/改参数时翻同一棵树
+                    res["state"] = self.live.run(
+                        lambda: state_summary(self.project, self._live_path()))
+                else:
+                    res["state"] = state_summary(self.project, str(self.project_path))
         finally:
             self._write_lock.release()
         if rid:
@@ -362,7 +429,7 @@ class ApiServer:
             if data.get("out_dir"):
                 p = Path(str(data["out_dir"]))
                 kwargs["out_dir"] = p if p.is_absolute() else self.root / p
-            exp.start(self.project, **kwargs)
+            exp.start(self._proj_copy(), **kwargs)
             # 3 秒兜底：ffmpeg 有时连 failed 都不发就退了
             guard = QTimer()
             guard.setSingleShot(True)
@@ -421,7 +488,8 @@ class ApiServer:
         """
         from ..engine.compositor import Compositor
 
-        fps = max(1, int(getattr(self.project, "fps", 25) or 25))
+        proj = self._proj_copy()            # 内挂：先在 GUI 线程抓一份，后台线程只读副本
+        fps = max(1, int(getattr(proj, "fps", 25) or 25))
         raw_f, raw_t = query.get("frame"), query.get("t")
         if raw_f not in (None, ""):
             frame = int(self._num(query, "frame", 0, 0, 10 ** 7))
@@ -430,7 +498,7 @@ class ApiServer:
             frame = int(round(t * fps))
         else:
             raise ApiError("bad_request", "要给 t（秒）或 frame（帧号）", {"field": "t"})
-        dur = int(getattr(self.project, "duration", 0) or 0)
+        dur = int(getattr(proj, "duration", 0) or 0)
         if dur and frame >= dur:
             raise ApiError("out_of_range", f"帧号超出工程长度：{frame} ≥ {dur}（{dur / fps:.2f}s）",
                            {"field": "frame", "value": frame, "limit": dur})
@@ -438,8 +506,8 @@ class ApiServer:
         if fmt not in ("png",):
             raise ApiError("unsupported", f"只出 png：{fmt}", {"field": "format", "allowed": ["png"]})
         w = int(self._num(query, "w", 960, FRAME_W_MIN, FRAME_W_MAX)) // 2 * 2
-        cw = int(getattr(self.project, "canvas_w", 1920) or 1920)
-        ch = int(getattr(self.project, "canvas_h", 1080) or 1080)
+        cw = int(getattr(proj, "canvas_w", 1920) or 1920)
+        ch = int(getattr(proj, "canvas_h", 1080) or 1080)
         h = max(2, int(round(w * ch / max(1, cw))) // 2 * 2)
         out = self.frames_dir / f"f{frame:06d}_{w}.png"
         self.frames_dir.mkdir(parents=True, exist_ok=True)
@@ -452,7 +520,7 @@ class ApiServer:
                                {"field": "t", "retry_after": round(FRAME_MIN_GAP - gap, 2)})
             try:
                 comp = Compositor(self.root)
-                ok = comp.render_still_sync(self.project, frame, out,
+                ok = comp.render_still_sync(proj, frame, out,
                                             canvas=(w, h), proxy=True, timeout=20)
             except Exception as e:      # noqa: BLE001
                 raise ApiError("internal", f"抽帧失败：{e}",
@@ -507,11 +575,12 @@ class ApiServer:
         job = self.new_job(f"analysis:{kind}")
         job["result"] = None
         job["params"] = {"kind": kind, "src": src, "fps": fps}
+        proj = self._proj_copy()        # 只在开始那一下抓，worker 里不再碰现场工程
 
         def worker():
             job.update(status="running", started_at=time.time())
             try:
-                res = run_analysis(kind, project=self.project, fps=fps, src=src,
+                res = run_analysis(kind, project=proj, fps=fps, src=src,
                                    params=params, report=lambda pct, msg="": job.update(
                                        progress=round(max(0.0, min(1.0, pct / 100.0)), 3),
                                        log_tail=str(msg)[-2000:]),
@@ -605,11 +674,18 @@ def _make_handler(server: ApiServer):
     return Handler
 
 
-def serve(root: Path, project: Path, port: int = 8765, token: str = "",
-          extra_roots=None, announce=None) -> ThreadingHTTPServer:
-    """起服务并把实际端口写到 `runtime\\cache\\api.json`。返回已 start 的服务对象。"""
+def serve(root: Path, project: Path | None = None, port: int = 8765, token: str = "",
+          extra_roots=None, announce=None, api: ApiServer | None = None) -> ThreadingHTTPServer:
+    """起服务并把实际端口写到 `runtime\\cache\\api.json`。返回已 start 的服务对象。
+
+    `api` 传进来时直接用它（GUI 内挂：先 `ApiServer(...)` + `attach_live(...)`，
+    再交给这里只负责监听），否则照旧现场 load 一份工程文件。
+    """
     root = Path(root)
-    api = ApiServer(root, project, port=port, token=token, extra_roots=extra_roots)
+    if api is None:
+        if project is None:
+            raise ApiError("bad_request", "serve() 要么给 project，要么给 api")
+        api = ApiServer(root, project, port=port, token=token, extra_roots=extra_roots)
     handler = _make_handler(api)
     httpd = None
     last = None
@@ -624,14 +700,15 @@ def serve(root: Path, project: Path, port: int = 8765, token: str = "",
     if httpd is None:
         raise ApiError("busy", f"端口都占着，起不来：{last}", {"port": port})
     actual = httpd.server_address[1]
-    info = {"port": actual, "token": api.token, "project": str(Path(project).resolve()),
-            "pid": os.getpid(), "started": datetime.now().isoformat(timespec="seconds")}
+    info = {"port": actual, "token": api.token, "project": api._live_path(),
+            "pid": os.getpid(), "started": datetime.now().isoformat(timespec="seconds"),
+            "mode": "live" if api.live is not None else "file"}
     out = root / "runtime" / "cache" / "api.json"
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(info, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     if announce:
         announce(f"[api] 监听 http://127.0.0.1:{actual}  token={api.token}\n"
-                 f"[api] 工程 {project}\n[api] 端点信息 {out}")
+                 f"[api] 工程 {info['project']}\n[api] 端点信息 {out}")
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
     httpd.api = api            # type: ignore[attr-defined]
     httpd.api_info = info      # type: ignore[attr-defined]

@@ -842,6 +842,8 @@ class MainWindow(QMainWindow):
         fmenu.addAction("快捷键一览（Shift+F1）").triggered.connect(self._show_shortcuts)
         fmenu.addAction("快捷键设置…（逐项改键）").triggered.connect(self._open_key_bindings)
         fmenu.addSeparator()
+        # v0.8.43：把接口服务挂进 GUI —— 面板起服务，AI 改的就是手上这份工程
+        fmenu.addAction("AI 接口服务…（MCP / HTTP）").triggered.connect(self._open_api_panel)
         # v0.8.6：以前界面上看不到版本号，出问题时没法报「你用的是哪一版」
         fmenu.addAction("关于 PigHoush Cut…").triggered.connect(self._show_about)
         fmenu.aboutToShow.connect(self._refresh_cache_badge)
@@ -3378,6 +3380,26 @@ class MainWindow(QMainWindow):
         # 大素材先压代理：后台跑，预览命中代理后才快
         self._warm_proxies()
         self._seq_sync()
+        # v0.8.43：接口服务开着时，换工程要跟着重挂，否则接口还在读上一份
+        self._api_after_project_load()
+
+    # ---------- AI 接口服务（v0.8.43） ----------
+    def _open_api_panel(self, checked=False):
+        from .api_panel import open_panel
+        try:
+            open_panel(self)
+        except Exception as e:                 # noqa: BLE001 —— 面板起不来不该崩主窗口
+            self._on_status(f"AI 接口面板打不开：{e}")
+
+    def _api_after_project_load(self):
+        svc = getattr(self, "_api_svc", None)
+        if svc is None or not svc.running:
+            return
+        try:
+            svc.restart(svc.info.get("port") or 0)
+            self._on_status(f"AI 接口服务已跟着新工程重挂 · 端口 {svc.info.get('port')}")
+        except Exception as e:                 # noqa: BLE001
+            self._on_status(f"AI 接口服务重挂失败：{e}")
 
     # ---------- 多时间线（v0.7.84） ----------
     def _seq_sync(self):

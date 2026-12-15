@@ -819,6 +819,89 @@ class BatchCommand(Command):
         self.do()
 
 
+_PROJ_SCALARS = ("name", "fps", "canvas_w", "canvas_h", "bg_fill", "bg_color",
+                 "bg_blur", "master_db", "caption", "proxy_height", "proxy_crf")
+
+
+def snap_project(project) -> dict:
+    """整工程快照（给 AI 接口的批量撤销用）。
+
+    只存"能被 ops 改到"的东西：各条时间线的轨道与片段、画布/背景、主音量、
+    字幕样式、入出点/标记/场景。素材库与撤销栈不进快照 —— 它们不在工程对象里，
+    也不该被一次 Ctrl+Z 抹掉。
+    """
+    import copy as _copy
+    try:
+        project.sync_sequence()             # 让当前线的改动先落进所属序列
+    except Exception:                        # noqa: BLE001 —— 老工程没有 sequences
+        pass
+    snap = {"scalars": {k: _copy.deepcopy(getattr(project, k, None))
+                        for k in _PROJ_SCALARS},
+            "sequences": _copy.deepcopy(list(getattr(project, "sequences", []) or [])),
+            "seq_index": int(getattr(project, "seq_index", 0) or 0),
+            "mark_in": int(getattr(project, "mark_in", 0) or 0),
+            "mark_out": int(getattr(project, "mark_out", 0) or 0),
+            "markers": [dict(m) for m in (getattr(project, "markers", []) or [])],
+            "scenes": [int(f) for f in (getattr(project, "scenes", []) or [])]}
+    return snap
+
+
+def restore_from_snapshot(project, snap: dict) -> None:
+    """把 `snap_project()` 的快照盖回工程对象（就地改字段，别换对象）。
+
+    名字刻意不叫 `restore_project`：本文件顶部 `from .fps import restore_project`
+    是帧率折算那套快照格式，同名会把那一个顶掉 —— `SetProjectFps.undo()`
+    会拿这份格式去还原 fps 快照，静默失效（v0.8.43 首跑被 _smoke_fps 抓到）。
+    """
+    import copy as _copy
+    if not snap:
+        return
+    for k, v in (snap.get("scalars") or {}).items():
+        try:
+            setattr(project, k, _copy.deepcopy(v))
+        except Exception:                    # noqa: BLE001
+            pass
+    seqs = _copy.deepcopy(list(snap.get("sequences") or []))
+    idx = int(snap.get("seq_index", 0) or 0)
+    if seqs:
+        idx = max(0, min(idx, len(seqs) - 1))
+        project.sequences = seqs
+        project.seq_index = idx
+        cur = seqs[idx]
+        project.tracks[:] = cur.tracks        # 就地替换：保住 project.tracks 的列表身份
+        cur.tracks = project.tracks
+    project.mark_in = int(snap.get("mark_in", 0) or 0)
+    project.mark_out = int(snap.get("mark_out", 0) or 0)
+    project.markers = [dict(m) for m in (snap.get("markers") or [])]
+    project.scenes = [int(f) for f in (snap.get("scenes") or [])]
+    project.selection = []
+
+
+@dataclass
+class RestoreProject(Command):
+    """v0.8.43 整工程快照式撤销：AI 接口一批 ops 直接改内存工程时用。
+
+    为什么不用一条条 Command：接口的 ops 有 9 种、还会互相牵连（ripple 顶开、
+    静音重排），逐条造逆命令既啰嗦又容易漏。改成「改之前/改之后各存一份快照」，
+    撤销就是把工程字段整份换回去 —— 时间轴、画布、标记点、字幕样式一起回退，
+    Ctrl+Z 一次就回到 AI 动手前的样子。就地换字段（tracks[:] = …）保住对象身份，
+    时间轴里缓存的引用不会失效。
+    """
+    label: str = "AI 批量修改"
+    project: object = None
+    before: dict = field(default_factory=dict)
+    after: dict = field(default_factory=dict)
+
+    def do(self):
+        restore_from_snapshot(self.project, self.after)
+
+    def undo(self):
+        restore_from_snapshot(self.project, self.before)
+
+    def redo(self):
+        self.do()
+
+
 @dataclass
 class SetWordArtAnim(Command):
     """花字出入场动画：关键帧与花字参数（anim_in / anim_out / anim_dur / anim_kf）一起快照。

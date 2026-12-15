@@ -2,6 +2,62 @@
 
 按版本倒序。每条都带实测数字，不做「已优化」这类空话。
 
+### v0.8.43 · GUI 内挂接口服务 + AI 批量撤销（2026-12-15）
+
+阶段 3 第三块。前两块（MCP 壳、全自动流水线）都是「无界面」在跑，这一块把服务挂进 GUI：
+AI 改的就是用户屏幕上那条时间线，改完 Ctrl+Z 一次整批回退。
+
+**1. 一套工程，不是两份**
+
+文件菜单新增「AI 接口服务…（MCP / HTTP）」，面板里起服务后 `ApiServer.attach_live(bridge)`
+把读写对象换成 GUI 里正在编辑的那个 `Project`。`api.json` 多一个 `mode`：`live` / `file`。
+实测接口 `counts.clips` 与时间轴片段数逐位一致（4 = 4），不再出现「接口说 5 段、界面 4 段」。
+
+**2. 线程归位：HTTP 线程不许直接动工程**
+
+工程对象归 GUI 线程所有（时间轴、预览、检查器都抓它的引用）。`ApiBridge.run()` 判断当前线程：
+不是 GUI 线程就用 `QMetaObject.invokeMethod(..., BlockingQueuedConnection)` 把闭包送回 GUI 线程，
+HTTP 线程同步等结果；已经在 GUI 线程就直调（否则自锁）。渲染 / 抽帧 / 分析改吃 GUI 线程抓的
+`deepcopy` 快照，后台线程不碰用户正在编辑的那棵树。
+
+**3. AI 改动 = 一条可撤销命令**
+
+`app\model\commands.py` 新增 `snap_project()` / `restore_project()` / `RestoreProject`：
+scalars、sequences、seq_index、mark_in/out、markers、scenes 整份快照。每批 ops 跑完压一条，
+`undo_stack.push(cmd, execute=False)`（已经改完了，别再执行一遍）。撤销用 `tracks[:] = …` 和
+`s.tracks = project.tracks` 就地换，保住列表与对象身份，时间轴里缓存的引用不会失效。
+为什么不是逐条逆命令：ops 会互相牵连（ripple 顶开、静音重排），逐条造反命令既啰嗦又容易漏。
+实测：一批 1 条、一批 2 条，各按一次 Ctrl+Z 都整批回退，重做能回来，两批互不牵连。
+
+**4. 内挂不落盘，闸门留在用户手上**
+
+内挂模式 `save()` 直接 return，`res.saved=false`，只标脏 —— 落盘仍归用户 Ctrl+S，不会把没保存的
+版本悄悄覆盖。面板有「允许 AI 修改工程」勾选，关掉后非 `dry_run` 的 ops 一律 403
+（`HTTP_OF` 新增 `forbidden: 403`），工程一动不动。面板还给端口（0 = 随机）、令牌（掩码 / 显示 /
+复制 / 重新生成 → 写 `runtime\cache\api_token.txt` 并自动重启服务）与 MCP / curl 示例。
+
+**5. 换工程自动重挂**
+
+`load_project()` 尾部 `_api_after_project_load()`：服务开着就跟着新工程重启，接口不会还读上一份。
+`ApiServer.__init__` 支持 `project_path=None` + `live=`，`serve(api=...)` 接外部实例。
+
+**6. 用例**
+
+新增 `tools\_test_api_live.py` 28 项（真 `MainWindow` + 真 HTTP，请求在后台线程发、主线程 pump 事件，
+因为桥就是靠 GUI 线程回调）：同一份工程、`add_text` 真进界面、`saved=false`、`undo=true`、
+Ctrl+Z 整批撤 / 重做、两批互不牵连、`dry_run` 不动工程也不压栈、403 闸门、快照隔离、
+内挂抽帧出真 PNG、换工程重挂、面板状态与令牌一致。28/28 全绿。
+
+**7. 回归抓到一个自己造的静默回归**
+
+首轮 157 份里 `_smoke_fps` exit=1：`SetProjectFps.undo()` 没把 fps 还原。真因是新加的
+`def restore_project(project, snap)` 和本文件顶部 `from .fps import …, restore_project, …` 同名 ——
+模块级 def 把那个 import 顶掉，帧率命令的 undo 拿「AI 快照格式」去还原 fps 快照，静默不改。
+改名 `restore_from_snapshot()` 后 `_smoke_fps` 31/31、`_test_api_live` 28/28 全绿。
+教训：往 `commands.py` 这种「名字很多」的模块里加公共函数，先 grep 同名 import。
+
+第二轮全量 **157/157 exit=0、零超时**（TOTAL 157 DONE，20:18:48 起跑）。
+
 ### v0.8.42 · 全自动流水线：一条命令把素材变成成片（2026-12-15）
 
 阶段 3 第二块。给 3 条不同长度的素材，一条命令跑完导入 → 转写 → 按静音切 → 字幕对齐 → 出片，
