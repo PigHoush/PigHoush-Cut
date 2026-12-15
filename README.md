@@ -84,12 +84,15 @@ cd "<你的工程目录>"
 的 `api_token`。环境变量 `PIGCUT_API_PORT` / `PIGCUT_API_TOKEN` / `PIGCUT_API_ROOTS` 都优先。
 
 **MCP（给 AI 客户端用）**：`--api` 起服务后，用 `--mcp` 起一个 stdio MCP server 代理它，
-10 个 tool（`pigcut_version / state / clip / media / frame / analysis / ops / job / render / pipeline`），
+12 个 tool（`pigcut_version / state / clip / media / frame / analysis / ops / history / undo / job / render / pipeline`），
 `initialize` 会下发 `instructions` 把规矩先讲清（单位是帧、一批 200 条、禁删轨、导出白名单…）。
 
 **给 agent 的安全改法**：读 `/v1/state` 记下 `rev` → `ops` 带 `dry_run: true` 看 `changes`
 （动了哪几段、字段从多少变到多少）→ 确认后同一批 ops 带 `if_rev: <rev>` 真写。
 中途工程被别人改过会回 **409 `stale`**，重读状态重算即可，不会覆盖用户手上的改动。
+改错了不用逐条逆向：每批写操作都进账本，`/v1/history` 看批次、`/v1/undo` 回到某一批之前
+（这一批及其后一起丢）。
+完整流程、九条 op 速查、MCP 配置样例和错误码表见 `docs\Agent剪片指南.md`。
 
 ```powershell
 # 先起服务，再起 MCP 壳（客户端以子进程方式拉起时用这条）
