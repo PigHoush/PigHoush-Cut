@@ -61,6 +61,9 @@ tools/_*.txt
 !tools/run_all_checks_timeout.ps1
 !tools/_ai_fixture.ps1
 !tools/_dl_whisper.py
+# v0.8.38：常驻用例 + 跑批退出兜底（runner 会往 PYTHONPATH 追加 _pigsites）
+!tools/_test_capsule_radius.py
+!tools/_pigsites/sitecustomize.py
 
 # ---------- 个人环境 ----------
 .idea/

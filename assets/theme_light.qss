@@ -57,13 +57,31 @@ QPushButton#FileBtn {
 }
 QPushButton#FileBtn:hover { background: #F4F7FC; border-color: #D8DFEA; color: #1E2530; }
 QPushButton#FileBtn:pressed { background: #EAF2FE; }
+/* v0.8.38：圆角必须 ≤ 控件半高，否则 Qt 会整条丢弃、直接画方角。
+   GhostBtn 实际高 26~28，16px 一直超半高 → 之前改了几轮都没生效（真凶）。
+   12px 在 24~28 高度内都成立，视觉上就是胶囊。 */
 QPushButton#GhostBtn {
-    background: #FFFFFF; border: 1px solid #E1E6EF; border-radius: 16px;
+    background: #FFFFFF; border: 1px solid #E1E6EF; border-radius: 12px;
     color: #3A4351; font-size: 11px; padding: 0 10px; min-height: 26px;
 }
 QPushButton#GhostBtn:hover { border-color: #9EC4EC; color: #1F63B0; }
 QPushButton#GhostBtn:pressed { background: #F4F7FC; }
 QPushButton#GhostBtn:checked { background: #EAF2FE; border-color: #9EC4EC; color: #1F63B0; }
+
+/* v0.8.38：复选框指示器原来没有全局规则，只有导出面板的 #ExportCheck 单独写过，
+   右栏「描边 / 阴影 / 音频关键字」这些还是系统默认的小直角方块。
+   14px 高给 5px 圆角（≤ 半高 7），跟胶囊口径一致。 */
+QCheckBox { spacing: 7px; }
+QCheckBox::indicator {
+    width: 14px; height: 14px; border-radius: 5px;
+    border: 1px solid #D8DFEA; background: #FFFFFF;
+}
+QCheckBox::indicator:hover { border-color: #9EC4EC; }
+QCheckBox::indicator:checked {
+    background: #4E9BE8; border-color: #4E9BE8; image: url(pigcut:check.png);
+}
+QCheckBox::indicator:checked:hover { background: #3C8BDD; border-color: #3C8BDD; }
+QCheckBox:disabled { color: #B3BBC6; }
 
 /* ===== 面板 ===== */
 /* 三栏本体一律透明：底色/描边/圆角交给外面那层 #Card */
@@ -96,7 +114,7 @@ QLineEdit#Search:focus { border-color: #4E9BE8; background: #FFFFFF; }
 QLineEdit#Search::placeholder { color: #9AA3B0; }
 
 QLineEdit#InspEdit {
-    background: #F7F9FC; border: 1px solid #E6EAF2; border-radius: 8px;
+    background: #F7F9FC; border: 1px solid #E6EAF2; border-radius: 12px;
     color: #1E2530; padding: 4px 8px; font-size: 12px;
     selection-background-color: #4E9BE8; selection-color: #FFFFFF;
 }
@@ -104,7 +122,7 @@ QLineEdit#InspEdit:focus { border: 1px solid #4E9BE8; background: #FFFFFF; }
 QLineEdit#InspEdit:disabled { color: #9AA3B0; border-color: #EDF1F6; }
 
 QComboBox#InspCombo {
-    background: #F7F9FC; border: 1px solid #E6EAF2; border-radius: 8px;
+    background: #F7F9FC; border: 1px solid #E6EAF2; border-radius: 12px;
     color: #1E2530; padding: 4px 18px 4px 8px; font-size: 11px; min-height: 24px;
 }
 QComboBox#InspCombo:hover { border-color: #D8DFEA; }

@@ -557,7 +557,7 @@ class ColorBtn(QPushButton):
         self.setStyleSheet(
             f"QPushButton{{background:{self._hex};color:{fg};"
             "border:1px solid rgba(0,0,0,0.25);"
-            "border-radius:5px;font-size:11px;padding:0 6px;text-align:left;}")
+            "border-radius:12px;font-size:11px;padding:0 6px;text-align:left;}")
         if emit and self._on_pick:
             self._on_pick(self._label, self._hex)
 
@@ -4417,7 +4417,8 @@ class GradePanel(QWidget):
         sl.addStretch(1)
         self.sc_btn = QPushButton()
         self.sc_btn.setObjectName("GhostBtn")
-        self.sc_btn.setFixedSize(26, 22)
+        # 22 高时 12px 圆角超半高会被 Qt 丢掉（画成方角），统一到 24 跟着其它小按钮走
+        self.sc_btn.setFixedSize(26, 24)
         self.sc_btn.setIcon(self.style().standardIcon(QStyle.StandardPixmap.SP_BrowserReload))
         self.sc_btn.setIconSize(QSize(12, 12))
         self.sc_btn.setToolTip("重新读当前帧")
@@ -4543,7 +4544,7 @@ class GradePanel(QWidget):
             b.setCursor(Qt.PointingHandCursor)
             b.setToolTip(f"{nm}色通道")
             b.setStyleSheet(
-                "QPushButton{border:1px solid %s;border-radius:6px;color:%s;"
+                "QPushButton{border:1px solid %s;border-radius:12px;color:%s;"
                 "background:transparent;font-size:12px;}"
                 "QPushButton:checked{background:%s;color:#0E1116;font-weight:600;}"
                 "QPushButton:disabled{color:#5A6577;border-color:#39414F;}" % (col, col, col))
@@ -4613,7 +4614,7 @@ class GradePanel(QWidget):
             b.setCursor(Qt.PointingHandCursor)
             b.setToolTip(f"{nm}通道曲线")
             b.setStyleSheet(
-                "QPushButton{border:1px solid %s;border-radius:6px;color:%s;"
+                "QPushButton{border:1px solid %s;border-radius:12px;color:%s;"
                 "background:transparent;font-size:12px;}"
                 "QPushButton:checked{background:%s;color:#0E1116;font-weight:600;}"
                 "QPushButton:disabled{color:#5A6577;border-color:#39414F;}" % (col, col, col))
@@ -4676,7 +4677,7 @@ class GradePanel(QWidget):
             b.setCursor(Qt.PointingHandCursor)
             b.setToolTip(f"{nm}：某个色相上的{nm}加强 / 减弱（中线不动）")
             b.setStyleSheet(
-                "QPushButton{border:1px solid %s;border-radius:6px;color:%s;"
+                "QPushButton{border:1px solid %s;border-radius:12px;color:%s;"
                 "background:transparent;font-size:12px;}"
                 "QPushButton:checked{background:%s;color:#0E1116;font-weight:600;}"
                 "QPushButton:disabled{color:#5A6577;border-color:#39414F;}" % (col, col, col))

@@ -6,13 +6,55 @@
 """
 from __future__ import annotations
 
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import (Q_ARG, QMetaObject, QObject, Qt, QThread, Signal,
+                            Slot)
 from PySide6.QtGui import QFont
 from PySide6.QtWidgets import (QButtonGroup, QFrame, QHBoxLayout, QLabel, QPushButton,
                                QScrollArea, QSizePolicy, QVBoxLayout, QWidget)
 
 from ..engine import sound_lib
 from .palette import P
+
+
+class _PreviewWorker(QObject):
+    """试听的播放器放在独立线程里。
+
+    v0.8.38：Windows 上 QtMultimedia 走 WMF，`stop()` / `setSource()` 偶尔会
+    阻塞几十秒（实测栈停在 `QMediaPlayer.stop()`，70 s 还没回来，期间主线程
+    握着 GIL，连 faulthandler 都打不出栈）。放在 GUI 线程就是整个界面卡死，
+    挪到自己的工作线程后最坏情况只是「这一声没响、下一次照样能放」。
+    """
+
+    def __init__(self):
+        super().__init__()
+        self._player = None
+        self._audio = None
+        self.last_src = ""
+
+    @Slot(str)
+    def play(self, path: str):
+        try:
+            from PySide6.QtCore import QUrl
+            from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer
+            if self._player is None:
+                self._audio = QAudioOutput()
+                self._audio.setVolume(0.7)
+                self._player = QMediaPlayer()
+                self._player.setAudioOutput(self._audio)
+            self._player.stop()
+            self._player.setSource(QUrl.fromLocalFile(path))
+            self._player.play()
+            self.last_src = path
+        except Exception:           # noqa: BLE001 —— 没装多媒体后端时静默
+            pass
+
+    @Slot()
+    def stop(self):
+        try:
+            if self._player is not None:
+                self._player.stop()
+        except Exception:           # noqa: BLE001
+            pass
 
 
 class SoundRow(QFrame):
@@ -92,8 +134,11 @@ class SoundLibrary(QWidget):
         self.query = ""
         self._rows: list[SoundRow] = []
         self._current: SoundRow | None = None
-        self._player = None
-        self._audio = None
+        # v0.8.38：播放器挪进独立线程（见 _PreviewWorker），这两个是线程句柄；
+        # _last_src 记最后一次请求的音源，界面上不需要就问播放器。
+        self._worker = None
+        self._thread = None
+        self._last_src = ""
 
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
@@ -142,6 +187,12 @@ class SoundLibrary(QWidget):
 
         self.reload()
 
+        # 退出时收一下试听线程（最多等 300 ms），别让进程卡在一个卡死的 stop() 上
+        from PySide6.QtWidgets import QApplication
+        _app = QApplication.instance()
+        if _app is not None:
+            _app.aboutToQuit.connect(self.shutdown_preview)
+
     # ---------- 数据 ----------
     def reload(self):
         sound_lib.ensure_dirs()
@@ -188,6 +239,20 @@ class SoundLibrary(QWidget):
         self.countChanged.emit(len(shown))
 
     # ---------- 试听 ----------
+    def _preview(self):
+        """懒创建试听线程；返回 worker（失败返回 None）。"""
+        if self._worker is not None:
+            return self._worker
+        try:
+            self._worker = _PreviewWorker()
+            self._thread = QThread()
+            self._worker.moveToThread(self._thread)
+            self._thread.start()
+        except Exception:           # noqa: BLE001
+            self._worker = None
+            self._thread = None
+        return self._worker
+
     def _on_play(self, item: dict):
         row = next((r for r in self._rows if r.item is item), None)
         if self._current and self._current is not row:
@@ -195,22 +260,31 @@ class SoundLibrary(QWidget):
         self._current = row
         if row:
             row.set_selected(True)
-        try:
-            from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer
-            from PySide6.QtCore import QUrl
-            if self._player is None:
-                self._audio = QAudioOutput(self)
-                self._audio.setVolume(0.7)
-                self._player = QMediaPlayer(self)
-                self._player.setAudioOutput(self._audio)
-            if item.get("builtin"):
+        if item.get("builtin"):
+            try:
                 item = dict(item, path=str(sound_lib.ensure(item["key"])))
-            self._player.stop()
-            self._player.setSource(QUrl.fromLocalFile(item["path"]))
-            self._player.play()
-        except Exception:           # noqa: BLE001 —— 没装多媒体后端时静默，不影响插入
-            pass
+            except Exception:       # noqa: BLE001
+                return
+        self._last_src = item.get("path", "")
+        w = self._preview()
+        if w is None:
+            return
+        QMetaObject.invokeMethod(w, "play", Qt.QueuedConnection,
+                                 Q_ARG(str, self._last_src))
 
     def stop(self):
-        if self._player is not None:
-            self._player.stop()
+        """只发请求，不等播放器 —— 卡住也在工作线程里，主线程不陪等。"""
+        w = self._worker
+        if w is not None:
+            QMetaObject.invokeMethod(w, "stop", Qt.QueuedConnection)
+
+    def shutdown_preview(self):
+        """面板销毁 / 退出前收线程，最多等 300 ms，不为了收线程把界面挂住。"""
+        w, th = self._worker, self._thread
+        if w is not None:
+            QMetaObject.invokeMethod(w, "stop", Qt.QueuedConnection)
+        if th is not None:
+            th.quit()
+            th.wait(300)
+        self._worker = None
+        self._thread = None

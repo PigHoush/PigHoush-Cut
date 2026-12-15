@@ -2,6 +2,83 @@
 
 按版本倒序。每条都带实测数字，不做「已优化」这类空话。
 
+### v0.8.38 · 小按钮方角的真凶：Qt 会丢弃超半高的圆角（2026-12-15）
+
+**1. `border-radius` 大于控件半高时，Qt 整条丢弃且不报错**
+
+右栏「添加 / 移除末项 / 检测主体 / 恢复满幅」这些一直是方角。之前几轮都在改颜色、
+改骨架、挑 `:disabled`，没有一次生效——真正原因在 QSS 引擎：控件高 26~28，`GhostBtn`
+写的是 `border-radius: 16px`，超过半高（13~14）后 Qt 直接当没写，画方角。
+
+用最小复现矩阵量出来的（高度 28 的按钮，只改半径）：
+
+| 半径 | 实测顶行首个非底色像素偏移 | 结果 |
+|---|---|---|
+| 16px | 0 | 方角（被丢弃） |
+| 13px | 8 | 胶囊 |
+| 6px | 3 | 微圆 |
+| 16px（高度 32） | 11 | 胶囊（32/2=16 正好，所以顶栏「文件 / 导出」一直是圆的） |
+
+所以顶栏按钮看着圆、右栏按钮看着方，不是风格不统一，是半径刚好在临界值两侧。
+
+**2. 统一改 12px（24~28 高度内都成立）**
+
+- `QPushButton#GhostBtn` 16 → 12 px（两份 QSS）。
+- 颜色小方块 `ColorBtn` 5 → 12 px。
+- 色相 / 曲线 / 通道色块（`H7Chip`，24 高）6 → 12 px。
+- 右栏组合框、单行输入框 8 → 12 px。
+- 视口刷新按钮 26×22 → 26×24（22 高时 12 px 也超半高，一样会被丢）。
+- 复选框指示器原来只有导出面板的 `#ExportCheck` 单独写过，右栏「描边 / 阴影」还是
+  系统默认直角方块 → 补一条全局 `QCheckBox::indicator`（14 px 高给 5 px 圆角 + 选中态）。
+
+**3. 新增 `tools\_test_capsule_radius.py`（15 项）**
+
+量真实像素：抓外层卡片图，在按钮矩形上沿扫第一个非底色像素，方角判 0。三种典型控件
+（GhostBtn / ColorBtn / 七颗页签）各取实例。两份主题实测：GhostBtn 7 px、颜色块 7~9 px、
+页签 7 px，**15 通过 / 0 失败**。这份进全量用例，以后再有人写超半高的半径会直接标红。
+
+**4. 跑批「断言全过但进程不退」：抓到真栈是 `QMediaPlayer.stop()`，播放器搬进独立线程**
+
+v0.8.37 那轮 150 份里有 4 份各吃掉一个 300 秒超时（`_smoke_compound_multicam`、
+`_smoke_sound`、`_smoke_marker`、`_smoke_v0785`），合计约 20 分钟。用 `faulthandler`
+包一层压测，`_smoke_sound` 连跑 6 次，2 次打出 `PASS=59 FAIL=0` 后 75 秒不退。
+
+中途先误判了一次：以为是 `os._exit()` 在 Windows 上走 `ExitProcess`、逐个 DLL 跑
+`DLL_PROCESS_DETACH` 时 libmpv / Qt / 音频栈互等，于是加了
+`tools\_pigsites\sitecustomize.py`（`PIGCUT_FAST_EXIT=1` 时把 `os._exit` 换成
+`kernel32!TerminateProcess`）。**这层兜底留着有用**（卡死的进程照样带着返回码退场），
+但它不是病根——v0.8.38 首轮全量回归里 `_smoke_sound` 仍以 `超时x1 重试通过` 出现。
+
+真栈：`app\ui\sound_library.py` 的 `self._player.stop()`
+（`_diag_exit_hang.py` 两次复现都停在同一条）。Windows 上 QtMultimedia 走 WMF，这个
+`stop()` / `setSource()` 会偶发阻塞几十秒，阻塞期间主线程握着 GIL、连 faulthandler 都
+打不出栈。放在 GUI 线程的后果不只是跑批变慢——**用户点一下试听，整个界面就可能被钉死**。
+
+改法：播放器搬进独立 `QThread` 的 `_PreviewWorker`（`moveToThread` +
+`QMetaObject.invokeMethod` 队列调用）。面板这边只发 `play` / `stop` 请求、记
+`_last_src`，不再持 `QMediaPlayer`；`shutdown_preview()` 在 `aboutToQuit` 里收线程，
+最多等 300 ms，不为收线程把界面挂住。
+
+实测同一份用例连跑 6 次：**3.9 / 4.0 / 3.9 / 3.9 / 3.9 / 4.0 s，6 次全部 exit=0**
+（改前 6 次挂 2 次、每次 75 s+）。`_smoke_sound` 里原来断言 `lib._player.source()`，
+改成断言线程已起 + `_last_src` 带音源（试听请求确实发出去了）。
+
+**5. 跑批汇总不再藏超时**
+
+runner 原来「第一次超时、第二次通过」只写 `exit=0` 和一个大秒数，看上去像这份用例本来
+就慢，把卡死藏掉了。现在同一行标 `超时x1 重试通过`，超时次数与最终码都在。
+
+**证据图**：`docs\screenshots\v0838_ui_dark.png`、`v0838_ui_light.png`（整屏）、
+`v0838_insp_effect_dark/light.png`（效果页 3× 放大，胶囊齐了）。
+
+**全量回归**：151 份 `TOTAL 151 DONE`，**exit 非零 0 份、超时 0 次**，13 分 57 秒跑完；
+最长一份 `_test_mat26_engine` 42 秒，`_smoke_sound` 本轮 **4 秒** 退出。对照：本轮之前那次
+同一套用例，`_smoke_sound` 一条就吃掉 304 秒超时 + 一次重试。v0.8.37 那轮更惨——4 份各吃
+一个 300 秒超时。
+
+**验证**：`py_compile` 全绿；`--version` = `v0.8.38`；`_test_capsule_radius` 深/浅各 15/15；
+`_accept_v0836` 四页 `裁字=0`、`最右=308 ≤ 视口=308`。
+
 ### v0.8.37 · 结构验收：灌满 21 条素材 + 5 轨跑出来的五处（2026-12-15）
 
 v0.8.36 只验了常规场景。这次换成「真实多轨工程 + 满素材库」离屏压测：
