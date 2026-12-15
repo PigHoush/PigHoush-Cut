@@ -41,6 +41,12 @@ def main() -> int:
         return _clean_cache()
     if "--api" in sys.argv[1:]:
         return _api()
+    if "--mcp" in sys.argv[1:]:
+        # MCP 壳：stdio 上跑 JSON-RPC，把 /v1/* 包成 tools 给外部模型用
+        from app.api.mcp import main as mcp_main
+        rest = sys.argv[1:]
+        i = rest.index("--mcp")
+        return mcp_main(rest[:i] + rest[i + 1:])
     if "--run-plan" in sys.argv[1:]:
         return _run_plan()
     from app.ui.main_window import run

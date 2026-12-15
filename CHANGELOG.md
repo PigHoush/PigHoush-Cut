@@ -2,6 +2,56 @@
 
 按版本倒序。每条都带实测数字，不做「已优化」这类空话。
 
+### v0.8.41 · AI 接口阶段 3 第一块：MCP 壳（2026-12-15）
+
+把 `/v1/*` 包成 MCP server，走 **stdio 换行分隔 JSON-RPC 2.0**（不是 Content-Length 那种 LSP 封装），
+让任意 MCP 客户端（Claude Desktop、自研 agent、脚本）直接用 `pigcut_*` 工具驱动剪辑。仍然**不动 GUI**。
+
+**1. 身份是纯代理，不建窗**
+
+`app\api\mcp.py` 自己不加载工程、不建 `QApplication`，只连已经在跑的 `--api`。端口与令牌按
+`PIGCUT_API_PORT` / `PIGCUT_API_TOKEN` → `runtime\cache\api.json` 解析；服务没起就回一句
+「先起 `--api`」的自解释错误，不是抛栈。`--spawn` 可让它自己拉一个 `-m app.main --api` 子进程并等
+`api.json` 出现，给需要「一条命令搞定」的客户端用。
+
+**2. 9 个 tool**
+
+| tool | 落到 |
+|---|---|
+| `pigcut_version` | `GET /v1/version`（免令牌） |
+| `pigcut_state` | `GET /v1/state`（`full` / `limit` / `cursor`） |
+| `pigcut_clip` | `GET /v1/clip/{id}` |
+| `pigcut_media` | `GET /v1/media` |
+| `pigcut_frame` | `GET /v1/frame`（`inline` 默认 true，回 MCP `image` content block） |
+| `pigcut_analysis` | `GET /v1/analysis`（`transcript` / `silence` / `scenes` / `beats`） |
+| `pigcut_ops` | `POST /v1/ops`（同接口的事务语义） |
+| `pigcut_job` | `GET` / `DELETE /v1/job/{id}` |
+| `pigcut_render` | `POST /v1/render` |
+
+`tools/list` 每个 tool 都带完整 `inputSchema`；`resources/list`、`prompts/list` 回空表；
+未知 method `-32601`、未知 tool `-32602`、坏 JSON `-32700` 且进程不退出。文本回包超过
+60 000 字符截断（改大不回，避免一次把上下文撑爆）。
+
+**3. 首跑 24 通过 / 6 失败，四处真问题**
+
+1. `pigcut_clip` / `state` / `media` 只把 body 包成 text，**不看 HTTP 状态码** —— `clip_id=999999`
+   的 404 被当成「成功文本」返回，`isError` 是 false。改成非 200 一律 `err(...)` 带原 detail。
+2. `pigcut_frame` 的 inline 分支**又发了一次** `/v1/frame` 去拿原始字节，正撞接口的 1 次/秒限流，
+   第二次 429 后落进 `text(meta)` 兜底，回包只有 text 没有 image 块。改成**直接读 meta 里那张落盘
+   PNG**，一次请求一张图。
+3. 分析参数被**二次百分号编码**：tool 层先 `quote(src)`，`Client.request` 又对整条 path quote 一遍，
+   服务端收到 `D%3A%5C…`，报「素材不存在」。URL quote 的 `safe` 补 `%`，预编码值原样透传。
+4. 写操作用例拿**工程总时长**当判据 —— 工程长度由最长的那段决定，`trim` 一个非末段到 30 帧，
+   总长当然还是 215。改成读这一段自己的 `dur`（215 → 30 真的变了，dry_run 那次仍是 215）。
+
+**4. 用例**
+
+`tools\_test_mcp.py` 31 项：真起 `serve()` + 真起 `python -m app.api.mcp` 子进程，
+覆盖握手（protocolVersion / tools 能力 / ping / 9 个 tool 名字与 schema）、读（version / state 5 轨 4 段 /
+clip 全字段 / 404 走 isError / media）、抽帧（inline 的 image 块解码出真 PNG > 1KB /
+inline=false 只回文本 / t 与 frame 都不给要报错）、分析（scenes 同步 / transcript 同步或 202 job）、
+写（dry_run 不落盘 → 真写 committed → 非法 op 整批拒绝）、协议级错误、服务不在时自解释。
+
 ### v0.8.40 · AI 接口阶段 2：抽帧 + 分析四条链（2026-12-15）
 
 按契约第 5 节，把 `/v1/frame` 与 `/v1/analysis` 接进接口层，仍然**不碰 GUI**。
