@@ -139,27 +139,64 @@ curl -s -X POST -H "X-PigCut-Token: $TOK" -H "Content-Type: application/json" \
 ### 第 5 步 · 出片
 
 ```bash
-curl -s -X POST -H "X-PigCut-Token: $TOK" -H "Content-Type: application/json" \
-  -d '{"job":"h264","span":[0,215],"out_dir":"runtime\\exports"}' \
+curl -s -i -X POST -H "X-PigCut-Token: $TOK" -H "Content-Type: application/json" \
+  -d '{"job":"h264","span":[0,215],"out_dir":"runtime\\exports","name":"agent_guide_demo"}' \
   http://127.0.0.1:8799/v1/render
-# → {"ok":true,"job_id":"<id>","status":"queued"}
-
-curl -s -H "X-PigCut-Token: $TOK" "http://127.0.0.1:8799/v1/job/<id>"
+# HTTP 202
+# {"ok": true, "job_id": "j1", "status": "queued"}
 ```
 
-`job` 字典字段：`{ok,id,kind,status,progress,out_path,log_tail,started_at,ended_at,elapsed_s}`，终态是 `done / failed / cancelled / error`。`elapsed_s` 只在跑的时候给。
+`job` 只认四档：`h264` / `hevc` / `h264_nvenc` / `hevc_nvenc`（传别的回 422 并给出 `allowed`）。`span` 不给就是全片，`out_dir` 必须在白名单里。
 
-HTTP 这一层没有 `wait_s`（等不了就自己 sleep 再查），要服务端等就直接用 MCP 的 `pigcut_job(job_id, wait_s=300)`。取消是 `DELETE /v1/job/<id>`。
-
-不想轮询就用 SSE：
+查进度：
 
 ```bash
-curl -N -H "X-PigCut-Token: $TOK" http://127.0.0.1:8799/v1/job/<id>/events
+curl -s -H "X-PigCut-Token: $TOK" "http://127.0.0.1:8799/v1/job/j1"
 ```
 
-每行 `data: {job json}`，状态/进度/日志长度一变化就推一条，收尾发 `event: end`。
+```json
+{"ok": true, "id": "j1", "kind": "render", "status": "done", "progress": 1.0,
+ "out_path": "D:\\PigHoush Tools\\PigHoush Cut\\runtime\\exports\\agent_guide_demo_20261216-004113.mp4",
+ "log_tail": "", "started_at": 1797352873.167, "ended_at": 1797352877.078, "elapsed_s": 0.0}
+```
 
-> 渲染很吃 GPU。正在跑别的活儿（比如 Tela 出片）时别排渲染，`/v1/analysis` 也把 `allow_gpu` 留在 `0`。
+- 终态是 `done / failed / cancelled / error`。
+- **`elapsed_s` 只有 `running` 时才算**（`ended_at` 一写上去它就回 0.0），跑完想知道多久就自己用 `ended_at - started_at`，上面这支是 3.91 秒（215 帧 1080p，libx264 软编）。
+- 成片 3,084,481 字节，`ffprobe` 1920×1080 h264 / 8.60s。这个工程 A1、A2 没有有效片段，所以只有一条视频流，不是接口丢了音轨。
+
+不想轮询就用 SSE（**要在 POST 之后立刻连**，连晚了只剩收尾那一条）：
+
+```bash
+curl -N -H "X-PigCut-Token: $TOK" http://127.0.0.1:8799/v1/job/j1/events
+```
+
+实测一条完整流（hevc 那支，29 行、13 条 `data:`）：
+
+```
+data: {"ok": true, "id": "j2", "kind": "render", "status": "running", "progress": 0.0, "out_path": null, "log_tail": "", "started_at": 1797352889.78, "ended_at": null, "elapsed_s": 0.07}
+data: {"ok": true, "id": "j2", ... "progress": 0.07, ... "elapsed_s": 1.57}
+data: {"ok": true, "id": "j2", ... "progress": 0.21, ...}
+...
+data: {"ok": true, "id": "j2", ... "status": "done", "progress": 1.0, "out_path": "...\\agent_guide_demo2_20261216-004140.mp4", ...}
+
+event: end
+data: {}
+```
+
+进度序列：`running 0.0 → 0.07 → 0.21 → 0.39 → 0.52 → 0.57 → 0.62 → 0.68 → 0.75 → 0.83 → 0.91 → 0.99 → done 1.0`。只推变化、不重复刷，收尾一定有一条 `event: end`。
+
+取消：
+
+```bash
+curl -s -X DELETE -H "X-PigCut-Token: $TOK" http://127.0.0.1:8799/v1/job/j3
+# {"ok": true, "id": "j3", "status": "cancelled"}
+```
+
+取消是"让 ffmpeg 早退"，不是删文件：`runtime\exports` 里会留一个 **0 字节**的同名 mp4（实测 `agent_guide_cancel_20261216-004146.mp4` 0 B）。要干净就自己删，别把它当成品去校验大小。
+
+**HTTP 这一层没有 `wait_s`**，等不了就自己 sleep 再查；想服务端一次等到终态，直接用 MCP 的 `pigcut_job(job_id, wait_s=300)`。
+
+> 渲染吃 CPU/GPU。`h264`/`hevc` 是软件编码，纯 CPU；带 `_nvenc` 的才占显卡。机器上有别的活儿（比如 Tela 出片）时优先用软编，`/v1/analysis` 也把 `allow_gpu` 留在 `0`。
 
 ### 第 6 步 · 出问题就按批回退
 
@@ -336,4 +373,4 @@ python -m app.main --pipeline runtime\cache\plan.json
 
 ---
 
-**改动记录**：v0.8.46 新增本文。文中所有回包都是 2026-12-16 在 `runtime\cache\doc_demo\demo.otio` 副本上实跑抓的。
+**改动记录**：v0.8.46 新增本文；2026-12-16 补第 5 步的实测样例（`POST /v1/render` 真出片、job 轮询、SSE 完整进度序列、DELETE 取消）。文中所有回包都是在 `runtime\cache\doc_demo\demo.otio`（`projects\存读演示.otio` 的副本）上起 `--api --port 8799` 实跑抓的。
