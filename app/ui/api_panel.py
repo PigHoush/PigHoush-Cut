@@ -17,8 +17,9 @@ import copy
 import threading
 
 from PySide6.QtCore import QCoreApplication, QMetaObject, QObject, QThread, Qt, Slot
-from PySide6.QtWidgets import (QCheckBox, QDialog, QHBoxLayout, QLabel, QLineEdit,
-                               QPlainTextEdit, QPushButton, QSpinBox, QVBoxLayout)
+from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QHBoxLayout, QLabel,
+                               QLineEdit, QPlainTextEdit, QPushButton, QSpinBox,
+                               QVBoxLayout)
 
 import secrets
 
@@ -167,7 +168,12 @@ class ApiService(QObject):
         self.bridge = ApiBridge(win)
         self.httpd = None
         self.api = None
-        self.allow_write = True
+        # v0.8.46：闸门与访问范围都记在 config.json，下次开程序还是这个状态
+        try:
+            self.allow_write = config.flag("api_allow_write", True)
+        except Exception:                      # noqa: BLE001
+            self.allow_write = True
+        self.host = str(config.load().get("api_host") or "127.0.0.1").strip() or "127.0.0.1"
 
     @property
     def running(self) -> bool:
@@ -177,7 +183,7 @@ class ApiService(QObject):
     def info(self) -> dict:
         return dict(getattr(self.httpd, "api_info", {}) or {})
 
-    def start(self, port: int = 0) -> dict:
+    def start(self, port: int = 0, host: str | None = None) -> dict:
         if self.running:
             return self.info
         tok = api_server.resolve_token()
@@ -186,11 +192,14 @@ class ApiService(QObject):
         except Exception:                      # noqa: BLE001
             cfg = {}
         extra = cfg.get("api_extra_roots") or [] if isinstance(cfg, dict) else []
-        api = api_server.ApiServer(ROOT, None, port=int(port),
-                                   token=tok, extra_roots=extra, live=self.bridge)
+        bind = str(host or self.host or "127.0.0.1").strip() or "127.0.0.1"
+        api = api_server.ApiServer(ROOT, None, port=int(port), token=tok,
+                                   extra_roots=extra, live=self.bridge, host=bind)
         api.allow_write = bool(self.allow_write)
         self.api = api
-        self.httpd = api_server.serve(ROOT, None, port=int(port), token=tok, api=api)
+        self.host = bind
+        self.httpd = api_server.serve(ROOT, None, port=int(port), token=tok, api=api,
+                                      host=bind)
         return self.info
 
     def stop(self) -> None:
@@ -212,6 +221,18 @@ class ApiService(QObject):
         self.allow_write = bool(on)
         if self.api is not None:
             self.api.allow_write = bool(on)
+        try:                                   # v0.8.46：闸门状态跨会话记住
+            config.set("api_allow_write", 1 if self.allow_write else 0)
+        except Exception:                      # noqa: BLE001 —— 存不上也不该拦住操作
+            pass
+
+    def set_host(self, host: str) -> None:
+        """访问范围：`127.0.0.1` 只给本机 / `0.0.0.0` 局域网也能连（要重启服务生效）。"""
+        self.host = str(host or "127.0.0.1").strip() or "127.0.0.1"
+        try:
+            config.set("api_host", self.host)
+        except Exception:                      # noqa: BLE001
+            pass
 
 
 # ---------------------------------------------------------------- 面板
@@ -255,12 +276,25 @@ class ApiPanel(QDialog):
         row.addWidget(self.copy_btn)
         v.addLayout(row)
 
+        row2 = QHBoxLayout()
+        row2.addWidget(QLabel("访问范围"))
+        self.host_box = QComboBox()
+        self.host_box.addItem("仅本机（127.0.0.1）", "127.0.0.1")
+        self.host_box.addItem("局域网（手机 / 别的机器可连）", "0.0.0.0")
+        idx = 0 if str(self.svc.host).startswith("127.") else 1
+        self.host_box.setCurrentIndex(idx)
+        self.host_box.currentIndexChanged.connect(self._toggle_host)
+        row2.addWidget(self.host_box, 1)
+        v.addLayout(row2)
+
         self.allow = QCheckBox("允许 AI 修改工程（每批改动压一条撤销，Ctrl+Z 整批回退）")
-        self.allow.setChecked(True)
+        self.allow.setChecked(bool(self.svc.allow_write))
         self.allow.toggled.connect(self._toggle_allow)
         v.addWidget(self.allow)
 
-        self.hint = QLabel("改动只进内存并标「未保存」，落盘仍走你的 Ctrl+S。")
+        self.hint = QLabel("改动只进内存并标「未保存」，落盘仍走你的 Ctrl+S。"
+                           "选局域网后任何能连到这台机器的程序只要拿到令牌就能改工程，"
+                           "不使用时切回「仅本机」。")
         self.hint.setWordWrap(True)
         v.addWidget(self.hint)
 
@@ -288,16 +322,23 @@ class ApiPanel(QDialog):
     def _sync(self):
         info = self.svc.info
         if self.svc.running:
-            self.state.setText(f"● 运行中 · http://127.0.0.1:{info.get('port')} · "
+            urls = info.get("urls") or [f"http://127.0.0.1:{info.get('port')}"]
+            extra = ""
+            lan = [u for u in urls if "127.0.0.1" not in u and "localhost" not in u]
+            if lan:
+                extra = f" · 局域网 {lan[0]}"
+            self.state.setText(f"● 运行中 · {urls[0]}{extra} · "
                                f"{'可写' if self.svc.allow_write else '只读'}")
             self.btn.setText("停止服务")
             self.spin.setEnabled(False)
+            self.host_box.setEnabled(False)
             self.tok.setText(str(info.get("token") or ""))
             self.cfg.setPlainText(self._snippet(info))
         else:
             self.state.setText("● 未启动")
             self.btn.setText("启动服务")
             self.spin.setEnabled(True)
+            self.host_box.setEnabled(True)
             try:
                 self.tok.setText(api_server.resolve_token())
             except Exception:                  # noqa: BLE001
@@ -311,20 +352,27 @@ class ApiPanel(QDialog):
     def _snippet(self, info: dict) -> str:
         port = info.get("port")
         tok = info.get("token") or ""
+        urls = info.get("urls") or [f"http://127.0.0.1:{port}"]
+        base = urls[-1]                          # 有局域网地址就给那个，别的机器能直接抄
+        lan = len(urls) > 1
+        head = (f"# 本机 agent 用这个\n#   {urls[0]}\n"
+                f"# 局域网里的 agent / 手机用这个（别抄 127.0.0.1）\n#   {base}\n\n"
+                if lan else "")
         return (
+            head +
             f"# MCP（stdio，自己会连本机服务）\n"
             f"python -m app.api.mcp --port {port}\n\n"
             f"# HTTP\n"
-            f'curl -H "X-PigCut-Token: {tok}" http://127.0.0.1:{port}/v1/state?limit=20\n\n'
+            f'curl -H "X-PigCut-Token: {tok}" {urls[0]}/v1/state?limit=20\n\n'
             f"# 改过的批次 / 按批退回\n"
-            f'curl -H "X-PigCut-Token: {tok}" http://127.0.0.1:{port}/v1/history\n'
+            f'curl -H "X-PigCut-Token: {tok}" {urls[0]}/v1/history\n'
             f'curl -X POST -H "X-PigCut-Token: {tok}" -H "Content-Type: application/json" '
-            f'-d \'{{"batch_id":"b1"}}\' http://127.0.0.1:{port}/v1/undo\n\n'
+            f'-d \'{{"batch_id":"b1"}}\' {urls[0]}/v1/undo\n\n'
             f"# 出片进度（SSE，边跑边推）\n"
-            f'curl -N -H "X-PigCut-Token: {tok}" http://127.0.0.1:{port}/v1/job/j1/events\n\n'
+            f'curl -N -H "X-PigCut-Token: {tok}" {urls[0]}/v1/job/j1/events\n\n'
             f"# 全自动流水线（不改当前工程，另起工程出片）\n"
             f'python -m app.main --pipeline plan.json\n\n'
-            f"# 服务信息\n"
+            f"# 服务信息（端口 / 令牌 / 地址都在这）\n"
             f"runtime\\cache\\api.json")
 
     # ---- 动作
@@ -335,13 +383,30 @@ class ApiPanel(QDialog):
                 self.win._on_status("AI 接口服务已停止")
             else:
                 info = self.svc.start(self.spin.value())
+                urls = info.get("urls") or []
+                lan = [u for u in urls if "127.0.0.1" not in u]
                 self.win._on_status(
-                    f"AI 接口服务已启动 · http://127.0.0.1:{info.get('port')} · "
-                    f"{'可写' if self.svc.allow_write else '只读'}")
+                    f"AI 接口服务已启动 · {urls[0] if urls else '?'}"
+                    + (f" · 局域网 {lan[0]}" if lan else "")
+                    + f" · {'可写' if self.svc.allow_write else '只读'}")
         except ApiError as e:
             self.state.setText(f"● 起不来：{e.message}")
         except Exception as e:                 # noqa: BLE001
             self.state.setText(f"● 起不来：{e}")
+        self._sync()
+
+    def _toggle_host(self, _idx: int):
+        """换访问范围：存进 config.json；服务在跑就按新地址重启（不然还是老绑定）。"""
+        host = str(self.host_box.currentData() or "127.0.0.1")
+        self.svc.set_host(host)
+        if self.svc.running:
+            try:
+                info = self.svc.restart(self.spin.value())
+                lan = [u for u in (info.get("urls") or []) if "127.0.0.1" not in u]
+                self.win._on_status("接口已按新访问范围重启"
+                                    + (f" · 局域网 {lan[0]}" if lan else " · 仅本机"))
+            except Exception as e:             # noqa: BLE001
+                self.state.setText(f"● 起不来：{e}")
         self._sync()
 
     def _toggle_allow(self, on: bool):

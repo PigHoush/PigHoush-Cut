@@ -115,6 +115,54 @@ def main():
     else:
         check("找到右侧页签", False)
 
+    # v0.8.46：弹窗是独立顶层窗口，之前没吃主窗 QSS，按钮全是系统方角。
+    # 这里补上量：AI 接口面板 + 导出对话框。
+    print("== 弹窗（AI 接口面板 / 导出）==")
+    try:
+        from PySide6.QtWidgets import QDialogButtonBox
+        from app.ui.api_panel import open_panel
+        from app.ui.export_dialog import ExportDialog
+
+        panel = open_panel(win)
+        pump(200)
+        for attr, label in (("copy_btn", "复制"), ("btn", "启动/停止")):
+            b = getattr(panel, attr, None)
+            if b is not None and b.isVisible():
+                r = corner(b)
+                check(f"面板「{label}」是圆角（{r}px / 高 {b.height()}）", r >= 2, r)
+        r = corner(panel.host_box)
+        check(f"面板访问范围下拉是圆角（{r}px / 高 {panel.host_box.height()}）", r >= 2, r)
+        panel.close()
+        pump(80)
+
+        # 导出对话框关窗会把「位置/尺寸/上次选项」记进 QSettings，
+        # 用例只是量像素，不能顺手改掉用户导出面板的默认选项 → 前后各存一次。
+        from PySide6.QtCore import QSettings
+        qs = QSettings("PigHoush", "PigHoushCut")
+        _memo_snapshot = {k: qs.value(k) for k in qs.allKeys() if "dlg/export" in k}
+
+        dlg = ExportDialog(win)
+        dlg.show()
+        pump(250)
+        boxes = dlg.findChildren(QDialogButtonBox)
+        check("导出对话框有按钮盒", bool(boxes), len(boxes))
+        for bb in boxes:
+            for b in bb.buttons():
+                r = corner(b)
+                check(f"导出「{b.text()}」是圆角（{r}px / 高 {b.height()}）", r >= 2, r)
+        # 导出对话框关窗会把「位置/尺寸/上次选项」记进 QSettings，
+        # 用例只是量像素，不能顺手改掉用户导出面板的默认选项 → 前后各存一次。
+        dlg.close()
+        pump(80)
+        for k, v in _memo_snapshot.items():
+            if v is None:
+                qs.remove(k)
+            else:
+                qs.setValue(k, v)
+        qs.sync()
+    except Exception as e:                     # noqa: BLE001
+        check("弹窗圆角可测", False, e)
+
     print(f"\n结果：{PASS} 通过 / {FAIL} 失败")
     win.hide()
     os._exit(0 if FAIL == 0 else 1)

@@ -14,6 +14,8 @@
 - `preview_height`    预览片输出高度（默认 720；0 = 跟画布原尺寸，不会放大）
 - `preview_nvenc`     预览是否用显卡编码（默认 0）：720p 短片实测 nvenc 反而慢 0.1s、文件大 60%（每段都要重建编码器），软编 veryfast 已经够快；成片很长/特效很重时改 1 试试
 - `api_port`          `--api` 监听端口（默认 8765；0 = 随机，实际端口写 runtime\\cache\\api.json）
+- `api_host`          接口监听地址（默认 127.0.0.1 只给本机；0.0.0.0 = 局域网/手机也能连，必须带令牌）
+- `api_allow_write`   接口是否允许改工程（1/0，默认 1；面板上那个闸门的持久值）
 - `api_token`         接口令牌（一般留空：首次启动自动生成 32 位并落 runtime\\cache\\api_token.txt，不写本文件免得被提交；手填则以此为准；env PIGCUT_API_TOKEN 优先级最高）
 - `api_extra_roots`   接口允许读写的额外目录（数组，默认空；只开工程目录之外的素材盘时才填）
 """
@@ -39,6 +41,9 @@ DEFAULTS = {
     "api_port": 8765,
     "api_token": "",
     "api_extra_roots": [],
+    # ---- v0.8.46 接入范围与写权限持久化 ----
+    "api_host": "127.0.0.1",     # 只给本机；0.0.0.0 = 局域网也能连（必须带令牌）
+    "api_allow_write": 1,        # 面板「允许 AI 修改工程」的持久值
 }
 
 ENV_MAP = {
@@ -53,6 +58,7 @@ ENV_MAP = {
     "PIGCUT_PREVIEW_NVENC": "preview_nvenc",
     "PIGCUT_API_PORT": "api_port",
     "PIGCUT_API_TOKEN": "api_token",
+    "PIGCUT_API_HOST": "api_host",
 }
 
 
@@ -124,3 +130,41 @@ def config_path() -> Path:
     from .roots import ROOT
 
     return ROOT / "config.json"
+
+
+def set(field: str, value) -> Path:
+    """v0.8.46：把一个字段写回 `config.json`（其余键原样保留），写完自动重载。
+
+    面板上「访问范围」「允许 AI 修改工程」要跨会话记住，就得落盘；但这份文件
+    是用户手改的，所以只动指定的那个键，键序也尽量保持（新键追加在末尾）。
+    写坏了只抛异常，不让调用方以为存上了。
+    """
+    p = config_path()
+    data: dict = {}
+    try:
+        raw = json.loads(p.read_text(encoding="utf-8"))
+        if isinstance(raw, dict):
+            data = raw
+    except FileNotFoundError:
+        data = {"version": DEFAULTS["version"]}
+    except Exception:              # noqa: BLE001 —— 坏文件：先留个备份再重写
+        try:
+            p.replace(p.with_suffix(".json.bad"))
+        except Exception:          # noqa: BLE001
+            pass
+        data = {"version": DEFAULTS["version"]}
+    data[field] = value
+    p.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    reload()
+    return p
+
+
+def flag(field: str, default: bool = True) -> bool:
+    """取 1/0 型开关字段（也认 true/false/yes/no/on/off 这些手写值）。"""
+    raw = load().get(field, default)
+    if isinstance(raw, bool):
+        return raw
+    s = str(raw if raw is not None else "").strip().lower()
+    if s in ("", "none"):
+        return bool(default)
+    return s not in ("0", "false", "no", "off")

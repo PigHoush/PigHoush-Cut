@@ -128,8 +128,7 @@ QComboBox#InspCombo {
 QComboBox#InspCombo:hover { border-color: #D8DFEA; }
 QComboBox#InspCombo::drop-down { border: none; width: 18px; background: transparent; }
 QComboBox#InspCombo::down-arrow {
-    image: none; border-left: 4px solid transparent; border-right: 4px solid transparent;
-    border-top: 5px solid #66707F; width: 0; height: 0; margin-right: 6px;
+    image: url(pigcut:arrow_down_light.png); width: 10px; height: 6px; margin-right: 5px;
 }
 QComboBox#InspCombo:disabled { color: #9AA3B0; border-color: #EDF1F6; }
 QComboBox#InspCombo QAbstractItemView {
@@ -272,19 +271,54 @@ QSlider#InspSlider::handle:horizontal:disabled { background: #EDF1F6; border: 1p
 
 QLabel#InspSel { color: #1E2530; font-size: 12px; font-weight: 600; padding-bottom: 6px; }
 
+/* 对话框里的控件：统一大圆角胶囊
+   注意 Qt 的静默规则：border-radius 超过控件半高会被整条丢弃、直接画方角。
+   所以高度用 min-height 兜住 28，圆角取 14 / 13（都 ≤ 半高）。 */
+QDialog QPushButton {
+    min-height: 28px; padding: 0 16px; border-radius: 14px; font-size: 12px;
+    background: #FFFFFF; color: #3A4351; border: 1px solid #E1E6EF;
+}
+QDialog QPushButton:hover { border-color: #C9D3E3; color: #1E2530; background: #F7F9FC; }
+QDialog QPushButton:pressed { background: #EEF2F9; }
+QDialog QPushButton:disabled { color: #A8B0BD; border-color: #EDF0F6; }
+QDialog QPushButton:default { background: #4E9BE8; color: #FFFFFF; border: 1px solid #4E9BE8; }
+QDialog QLineEdit, QDialog QComboBox {
+    min-height: 26px; padding: 0 12px; border-radius: 13px; font-size: 12px;
+    background: #F7F9FC; color: #1E2530; border: 1px solid #E6EAF2;
+}
+QDialog QAbstractSpinBox {
+    min-height: 26px; padding-left: 12px; border-radius: 13px; font-size: 12px;
+    background: #F7F9FC; color: #1E2530; border: 1px solid #E6EAF2;
+}
+QDialog QAbstractSpinBox::up-button, QDialog QAbstractSpinBox::down-button {
+    width: 0; border: none; background: transparent;
+}QDialog QLineEdit:focus, QDialog QComboBox:focus, QDialog QAbstractSpinBox:focus {
+    border-color: #4E9BE8;
+}
+QDialog QLineEdit:disabled, QDialog QComboBox:disabled { color: #A8B0BD; border-color: #EDF0F6; }
+QDialog QComboBox::drop-down { border: none; width: 20px; background: transparent; }
+QDialog QComboBox::down-arrow {
+    image: url(pigcut:arrow_down_light.png); width: 10px; height: 6px; margin-right: 5px;
+}
+QDialog QComboBox QAbstractItemView {
+    background: #FFFFFF; color: #1E2530; border: 1px solid #D8DFEA; border-radius: 10px;
+    padding: 4px; selection-background-color: #E8F1FD; selection-color: #1E2530;
+}
+QDialog QPlainTextEdit, QDialog QTextEdit { border-radius: 12px; }
+QDialog QCheckBox { spacing: 7px; }
+
 /* 导出参数面板 */
 QDialog#ExportDlg { background: #FFFFFF; }
 QLabel#ExportDlgTitle { color: #1E2530; font-size: 15px; font-weight: 600; }
 QLabel#ExportDlgHint { color: #9AA3B0; font-size: 11px; }
-QDialogButtonBox QPushButton { min-width: 88px; padding: 7px 16px; border-radius: 16px; background: #FFFFFF; color: #3A4351; border: 1px solid #E1E6EF; }
-QDialogButtonBox QPushButton:hover { border-color: #D8DFEA; color: #1E2530; }
+QDialogButtonBox QPushButton { min-width: 88px; min-height: 28px; padding: 0 16px; border-radius: 14px; background: #FFFFFF; color: #3A4351; border: 1px solid #E1E6EF; }
+QDialogButtonBox QPushButton:hover { border-color: #C9D3E3; color: #1E2530; }
 QDialogButtonBox QPushButton:default { background: #4E9BE8; color: #FFFFFF; border: 1px solid #4E9BE8; }
 QComboBox#ExportCombo { background: #F7F9FC; color: #1E2530; border: 1px solid #E6EAF2; border-radius: 8px; padding: 5px 8px; font-size: 12px; min-height: 22px; }
 QComboBox#ExportCombo:hover { border-color: #D8DFEA; }
 QComboBox#ExportCombo::drop-down { border: none; width: 18px; background: transparent; }
 QComboBox#ExportCombo::down-arrow {
-    image: none; border-left: 4px solid transparent; border-right: 4px solid transparent;
-    border-top: 5px solid #66707F; width: 0; height: 0; margin-right: 6px;
+    image: url(pigcut:arrow_down_light.png); width: 10px; height: 6px; margin-right: 5px;
 }
 QComboBox#ExportCombo QAbstractItemView { background: #FFFFFF; color: #1E2530; border: 1px solid #E1E6EF; border-radius: 8px; padding: 4px; selection-background-color: #EAF2FE; selection-color: #1F63B0; }
 QComboBox#ExportCombo:disabled { color: #B3BBC6; border-color: #EDF1F6; }

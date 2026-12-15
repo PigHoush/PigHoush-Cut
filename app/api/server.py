@@ -17,6 +17,7 @@ import json
 import os
 import secrets
 import shutil
+import socket
 import threading
 import time
 import traceback
@@ -108,9 +109,10 @@ def save_with_backup(project, media, path) -> Path:
 
 class ApiServer:
     def __init__(self, root: Path, project_path: Path | None = None, port: int = 8765,
-                 token: str = "", extra_roots=None, live=None):
+                 token: str = "", extra_roots=None, live=None, host: str = "127.0.0.1"):
         self.root = Path(root)
         self.token = token
+        self.host = host or "127.0.0.1"
         cfg = config.load()
         raw_extra = cfg.get("api_extra_roots") or []
         if isinstance(raw_extra, str):          # 手写成单条路径也认
@@ -853,25 +855,71 @@ def _make_handler(server: ApiServer):
     return Handler
 
 
+def loopback_only(host: str) -> bool:
+    """这个绑定地址是不是"只给本机"（只有这种才不需要额外警惕）。"""
+    return str(host or "").strip().lower() in ("127.0.0.1", "localhost", "::1")
+
+
+def local_ips() -> list[str]:
+    """本机局域网 IPv4，给 api.json / 面板显示"手机该连哪个地址"用。
+
+    先连一次 UDP（不发包，只让系统选出口网卡）拿到首选地址，再用主机名兜底；
+    拿不到就回空列表，调用方别把空当成失败。
+    """
+    out: list[str] = []
+    try:
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        try:
+            s.connect(("8.8.8.8", 80))
+            ip = s.getsockname()[0]
+            if ip and not ip.startswith("127."):
+                out.append(ip)
+        finally:
+            s.close()
+    except Exception:                      # noqa: BLE001 —— 没网卡/没网就走兜底
+        pass
+    try:
+        for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
+            ip = info[4][0]
+            if ip and not ip.startswith("127.") and ip not in out:
+                out.append(ip)
+    except Exception:                      # noqa: BLE001
+        pass
+    return out
+
+
 def serve(root: Path, project: Path | None = None, port: int = 8765, token: str = "",
-          extra_roots=None, announce=None, api: ApiServer | None = None) -> ThreadingHTTPServer:
+          extra_roots=None, announce=None, api: ApiServer | None = None,
+          host: str | None = None) -> ThreadingHTTPServer:
     """起服务并把实际端口写到 `runtime\\cache\\api.json`。返回已 start 的服务对象。
 
     `api` 传进来时直接用它（GUI 内挂：先 `ApiServer(...)` + `attach_live(...)`，
     再交给这里只负责监听），否则照旧现场 load 一份工程文件。
+
+    `host`（v0.8.46）：默认 `127.0.0.1` 只给本机；传 `0.0.0.0` 才让同一局域网
+    的 agent / 手机连进来 —— 那种情况**必须带非空令牌**，否则同网段谁都能改工程。
     """
     root = Path(root)
     if api is None:
         if project is None:
             raise ApiError("bad_request", "serve() 要么给 project，要么给 api")
         api = ApiServer(root, project, port=port, token=token, extra_roots=extra_roots)
+    bind = str(host or getattr(api, "host", "") or "").strip() or "127.0.0.1"
+    if bind.lower() == "localhost":
+        bind = "127.0.0.1"
+    if not loopback_only(bind) and not (api.token or "").strip():
+        # 空令牌 + 对外监听 = 谁都能删你的片段。宁可不启动。
+        raise ApiError("forbidden",
+                       f"绑定 {bind} 必须带令牌：否则同网段任何人都能改这个工程",
+                       {"host": bind})
+    api.host = bind
     handler = _make_handler(api)
     httpd = None
     last = None
     base = max(0, int(port))
-    for p in ([base] if base == 0 else range(base, base + 11)):
+    for p in ([0] if base == 0 else range(base, base + 11)):
         try:
-            httpd = ThreadingHTTPServer(("127.0.0.1", p), handler)
+            httpd = ThreadingHTTPServer((bind, p), handler)
             break
         except OSError as e:
             last = e
@@ -879,14 +927,18 @@ def serve(root: Path, project: Path | None = None, port: int = 8765, token: str 
     if httpd is None:
         raise ApiError("busy", f"端口都占着，起不来：{last}", {"port": port})
     actual = httpd.server_address[1]
+    urls = [f"http://127.0.0.1:{actual}"]
+    if not loopback_only(bind):
+        urls += [f"http://{ip}:{actual}" for ip in local_ips()]
     info = {"port": actual, "token": api.token, "project": api._live_path(),
             "pid": os.getpid(), "started": datetime.now().isoformat(timespec="seconds"),
-            "mode": "live" if api.live is not None else "file"}
+            "mode": "live" if api.live is not None else "file",
+            "host": bind, "urls": urls}
     out = root / "runtime" / "cache" / "api.json"
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(info, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     if announce:
-        announce(f"[api] 监听 http://127.0.0.1:{actual}  token={api.token}\n"
+        announce(f"[api] 监听 {', '.join(urls)}  token={api.token}\n"
                  f"[api] 工程 {info['project']}\n[api] 端点信息 {out}")
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
     httpd.api = api            # type: ignore[attr-defined]

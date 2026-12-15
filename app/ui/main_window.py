@@ -5733,9 +5733,11 @@ class MainWindow(QMainWindow):
         if not pal.set_theme(key):
             return
         self.qs.setValue("ui/theme", pal.THEME)
-        self.setStyleSheet(pal.QSS.read_text(encoding="utf-8"))
+        text = pal.QSS.read_text(encoding="utf-8")
+        self.setStyleSheet(text)
         app = QApplication.instance()
         if app is not None:
+            app.setStyleSheet(text)          # 弹窗是顶层窗口，不吃主窗的 QSS
             _apply_palette(app)
             if pal.LOGO.exists():
                 app.setWindowIcon(QIcon(str(pal.LOGO)))
@@ -7580,6 +7582,13 @@ def setup_app(app: QApplication):
     url(pigcut:check.png) 引用，不依赖启动时的工作目录。"""
     _apply_palette(app)
     app.setStyle("Fusion")     # Fusion 尊重 palette，避免 Windows 原生样式的浅色底
+    # v0.8.46：弹窗 / 消息框是独立顶层窗口，不吃 MainWindow 上的 QSS，
+    # 于是导出、AI 接口这些对话框一直是系统原生的方角按钮。挂到 QApplication 上
+    # 之后所有顶层窗口共用同一套样式（主窗那份保留，切主题时两处一起换）。
+    try:
+        app.setStyleSheet(pal.QSS.read_text(encoding="utf-8"))
+    except Exception:          # noqa: BLE001 —— 样式读不到不能挡住启动
+        pass
     from PySide6.QtCore import QDir
     QDir.addSearchPath("pigcut", str(ROOT / "assets"))
     # v0.8.25：对话框里的数字框统一接上「拖拽改值 / 敲算式 / 没焦点不吃滚轮」。

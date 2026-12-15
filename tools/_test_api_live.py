@@ -265,6 +265,44 @@ def main():
     check("面板给了 MCP 示例", "app.api.mcp" in panel.cfg.toPlainText())
     panel.close()
 
+    # ---- 11. v0.8.46 闸门与访问范围能存住
+    from app import config as _cfg
+    raw0 = (ROOT / "config.json").read_text(encoding="utf-8")
+    try:
+        svc.set_allow_write(False)
+        _cfg.reload()
+        raw = json.loads((ROOT / "config.json").read_text(encoding="utf-8"))
+        check("关闸门写进 config.json", raw.get("api_allow_write") == 0, raw.get("api_allow_write"))
+        svc2 = ApiService(win)                 # 新起一个：应当继承"只读"
+        check("新服务继承只读", svc2.allow_write is False, svc2.allow_write)
+        svc2.stop()
+
+        svc.set_allow_write(True)
+        _cfg.reload()
+        check("开闸门也写回", _cfg.flag("api_allow_write", False) is True)
+
+        svc.set_host("0.0.0.0")
+        _cfg.reload()
+        check("访问范围写进 config.json",
+              str(_cfg.load().get("api_host")) == "0.0.0.0", _cfg.load().get("api_host"))
+        svc.set_host("127.0.0.1")
+
+        p2 = ApiPanel(win, svc)
+        check("面板有「仅本机 / 局域网」两项", p2.host_box.count() == 2, p2.host_box.count())
+        check("面板按当前设置选中", p2.host_box.currentData() == "127.0.0.1",
+              p2.host_box.currentData())
+        p2.host_box.setCurrentIndex(1)         # 触发 _toggle_host
+        pump(80)
+        _cfg.reload()
+        check("下拉切局域网 → 存盘", str(_cfg.load().get("api_host")) == "0.0.0.0",
+              _cfg.load().get("api_host"))
+        p2.host_box.setCurrentIndex(0)
+        pump(80)
+        p2.close()
+    finally:
+        (ROOT / "config.json").write_text(raw0, encoding="utf-8")
+        _cfg.reload()
+
     svc.stop()
     pump(60)
     check("停服务后后端关掉", not svc.running)

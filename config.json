@@ -11,5 +11,7 @@
   "preview_nvenc": 0,
   "api_port": 8765,
   "api_token": "",
-  "api_extra_roots": []
+  "api_extra_roots": [],
+  "api_host": "127.0.0.1",
+  "api_allow_write": 1
 }

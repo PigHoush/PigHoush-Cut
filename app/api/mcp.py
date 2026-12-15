@@ -78,17 +78,30 @@ class ApiDown(RuntimeError):
 
 
 class Client:
-    """连本地 `/v1` 的薄客户端；端口/令牌优先 env，其次 runtime\\cache\\api.json。"""
+    """连本地 `/v1` 的薄客户端；端口/令牌/主机优先 env，其次 runtime\\cache\\api.json。
 
-    def __init__(self, port: int | None = None, token: str | None = None):
+    v0.8.46：主机也能指 —— `PIGCUT_API_HOST=192.168.1.20` 就打到那台机器
+    （Cut 面板里把访问范围切成局域网后，别的机器上的 agent 才连得上）。
+    """
+
+    def __init__(self, port: int | None = None, token: str | None = None,
+                 host: str | None = None):
         self._port = int(port) if port else None
         self._token = token
+        self._host = (host or "").strip() or None
         self._info_mtime = 0.0
         self._info: dict = {}
 
+    @staticmethod
+    def _norm(host) -> str:
+        h = str(host or "").strip()
+        # 0.0.0.0 / :: 是"监听所有网卡"的写法，不能当目标地址去连
+        return "127.0.0.1" if h in ("", "0.0.0.0", "::", "::0") else h
+
     def info(self) -> dict:
         if self._port:
-            return {"port": self._port, "token": self._token or ""}
+            host = self._norm(self._host or os.environ.get("PIGCUT_API_HOST") or "127.0.0.1")
+            return {"port": self._port, "token": self._token or "", "host": host}
         try:
             st = API_INFO.stat()
         except OSError:
@@ -99,14 +112,17 @@ class Client:
             self._info_mtime = st.st_mtime
         self._port = int(os.environ.get("PIGCUT_API_PORT") or self._info.get("port") or 0) or None
         self._token = os.environ.get("PIGCUT_API_TOKEN") or self._info.get("token") or ""
+        self._host = (self._host or os.environ.get("PIGCUT_API_HOST")
+                      or self._info.get("host") or "127.0.0.1")
+        self._host = self._norm(self._host)
         if not self._port:
             raise ApiDown("api.json 里没有端口")
-        return {"port": self._port, "token": self._token}
+        return {"port": self._port, "token": self._token, "host": self._host}
 
     def request(self, method: str, path: str, body=None, timeout: float = 180.0,
                 raw: bool = False):
         info = self.info()
-        url = f"http://127.0.0.1:{info['port']}" + urllib.parse.quote(path, safe="/?=&:%")
+        url = f"http://{info['host']}:{info['port']}" + urllib.parse.quote(path, safe="/?=&:%")
         data = None
         if body is not None:
             data = json.dumps(body, ensure_ascii=False).encode("utf-8")
@@ -123,7 +139,7 @@ class Client:
             payload, code = e.read(), e.code
             ctype = e.headers.get("Content-Type", "")
         except (urllib.error.URLError, ConnectionError) as e:
-            raise ApiDown(f"连不上 127.0.0.1:{info['port']}（{e}）") from None
+            raise ApiDown(f"连不上 {info['host']}:{info['port']}（{e}）") from None
         if raw:
             return code, payload, ctype
         try:

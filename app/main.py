@@ -141,6 +141,7 @@ def _api() -> int:
     `--api`                          默认工程
     `--api --project <path.otio>`    指定工程
     `--api --port 0`                 随机端口（实际端口写 runtime\\cache\\api.json）
+    `--api --host 0.0.0.0`           局域网可连（默认 127.0.0.1 只给本机；对外必须带令牌）
     `--api --token <tok>`            临时令牌（默认读 PIGCUT_API_TOKEN → config.json → runtime\\cache\\api_token.txt）
     """
     from app.roots import ROOT
@@ -164,12 +165,18 @@ def _api() -> int:
         port = cfg_num("api_port", 8765, 0, 65535)
     token = _opt_value(argv, "--token") or resolve_token()
 
+    # v0.8.46：监听地址。默认只给本机，要手机/别的机器连才显式开 0.0.0.0
+    host = (_opt_value(argv, "--host") or "").strip()
+    if not host:
+        from app.config import load as cfg_load
+        host = str(cfg_load().get("api_host") or "127.0.0.1").strip() or "127.0.0.1"
+
     from PySide6.QtCore import QCoreApplication
     from app.api.schema import ApiError
 
     app = QCoreApplication.instance() or QCoreApplication(sys.argv[:1])
     try:
-        httpd = serve(ROOT, project, port=port, token=token,
+        httpd = serve(ROOT, project, port=port, token=token, host=host,
                       announce=lambda s: print(s, flush=True))
     except ApiError as e:
         print(f"[api] {e.code}: {e.message}", flush=True)

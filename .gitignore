@@ -71,6 +71,7 @@ tools/_*.txt
 !tools/_test_api_live.py
 !tools/_test_api_batch.py
 !tools/_test_api_agent.py
+!tools/_test_api_net.py
 !tools/_pigsites/sitecustomize.py
 
 # ---------- 个人环境 ----------
