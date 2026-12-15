@@ -1,0 +1,507 @@
+"""阶段 3 · 全自动流水线：一条命令把素材变成成片。
+
+    python -m app.main --pipeline plan.json
+
+plan.json 形状：
+
+    {
+      "name": "自动剪辑",
+      "media": ["runtime/cache/ai_test/voice.wav", "..."],   // 顺序即时间顺序
+      "project": "runtime/cache/pipeline/auto.otio",          // 可选，新工程落盘位置
+      "fps": 25,
+      "canvas": [1920, 1080],
+      "extra_roots": ["D:/素材"],                             // 可选，素材白名单
+      "dry_run": false,
+      "options": {
+        "transcript": {"model": null, "language": "zh", "device": "cpu"},
+        "cut":        {"silence": true, "pad_s": 0.08, "min_s": 0.35,
+                       "noise_db": -32, "scenes": false, "threshold": 0.3},
+        "caption":    {"enabled": true, "max_chars": 18, "min_frames": 8,
+                       "style": {"size": 56, "color": "#FFFFFF", "outline": 2,
+                                  "outline_color": "#000000", "align": "center"}},
+        "render":     {"enabled": true, "profile": "h264", "out_dir": "runtime/exports",
+                       "name": "auto", "burn_sub": true, "audio_on": true}
+      }
+    }
+
+五段：build（导入 → V1/A1）→ transcribe（逐素材转写）→ cut（按静音剪切 + 可选场景切点）
+→ caption（字幕入 T1）→ render（出片）。全程无界面，但**所有改动仍然走 ops.apply_ops**
+（整批校验、一条不过整批拒绝），所以流水线自己不做"改一半"的脏写。
+"""
+from __future__ import annotations
+
+import time
+from pathlib import Path
+
+from ..io import otio, probe
+from ..model.media import MediaItem
+from ..model.project import empty_project
+from . import analysis as analysis_mod
+from .ops import apply_ops
+from .schema import ApiError
+
+STAGES = ("build", "transcribe", "cut", "caption", "render")
+
+DEFAULT_OPTIONS = {
+    "transcript": {},
+    "cut": {"silence": True, "pad_s": 0.08, "min_s": 0.35, "noise_db": -32,
+            "scenes": False, "threshold": 0.3},
+    "caption": {"enabled": True, "max_chars": 18, "min_frames": 8,
+                "style": {"size": 56, "color": "#FFFFFF", "outline": 2,
+                          "outline_color": "#000000", "align": "center"}},
+    "render": {"enabled": True, "profile": "h264", "out_dir": "runtime/exports",
+               "burn_sub": True, "audio_on": True},
+}
+
+
+# ---------------------------------------------------------------- 小工具
+def _ms(t0: float) -> int:
+    return int((time.perf_counter() - t0) * 1000)
+
+
+def _frames(sec: float, fps: int) -> int:
+    return int(round(float(sec) * float(fps)))
+
+
+def _abs(root: Path, p) -> Path:
+    q = Path(str(p))
+    return q if q.is_absolute() else Path(root) / q
+
+
+def _tick(report, pct: float, msg: str) -> None:
+    if report is None:
+        return
+    try:
+        report(max(0.0, min(100.0, float(pct))), msg)
+    except Exception:                       # noqa: BLE001 —— 进度回调不该弄挂流水线
+        pass
+
+
+def _merge(spans):
+    out = []
+    for a, b in sorted(spans):
+        if b <= a:
+            continue
+        if out and a <= out[-1][1]:
+            out[-1][1] = max(out[-1][1], b)
+        else:
+            out.append([a, b])
+    return [(int(a), int(b)) for a, b in out]
+
+
+def _complement(cuts, total: int):
+    """剪切区间取补 → 保留区间（保留区间是"新时间轴"的拼装顺序）。"""
+    keep = []
+    cur = 0
+    for a, b in _merge(cuts):
+        a = max(0, min(total, int(a)))
+        b = max(0, min(total, int(b)))
+        if a > cur:
+            keep.append((cur, a))
+        cur = max(cur, b)
+    if cur < total:
+        keep.append((cur, total))
+    return keep
+
+
+def _opts(plan: dict) -> dict:
+    raw = plan.get("options") if isinstance(plan.get("options"), dict) else {}
+    opts = {}
+    for key, base in DEFAULT_OPTIONS.items():
+        val = dict(base)
+        got = raw.get(key)
+        if isinstance(got, dict):
+            val.update(got)
+        opts[key] = val
+    return opts
+
+
+def _split_text(text: str, max_chars: int):
+    """按标点切句，再把超长句按 max_chars 硬切；空串丢弃。"""
+    text = (text or "").strip()
+    if not text:
+        return []
+    if max_chars <= 0:
+        return [text]
+    import re
+    parts = [x for x in re.split(r"(?<=[，。！？；,.!?;、])", text) if x.strip()]
+    out, buf = [], ""
+    for part in parts:
+        while len(part) > max_chars:
+            if buf:
+                out.append(buf)
+                buf = ""
+            out.append(part[:max_chars])
+            part = part[max_chars:]
+        if len(buf) + len(part) <= max_chars:
+            buf += part
+        else:
+            if buf:
+                out.append(buf)
+            buf = part
+    if buf:
+        out.append(buf)
+    return [x.strip() for x in out if x.strip()]
+
+
+# ---------------------------------------------------------------- 1. build
+def _build(plan: dict, root: Path, roots, fps: int, canvas, report) -> tuple:
+    media = [str(x) for x in (plan.get("media") or [])]
+    if not media:
+        raise ApiError("bad_request", "plan.media 要是非空数组", {"field": "media"})
+    proj = empty_project(str(plan.get("name") or "自动剪辑"))
+    proj.fps = int(fps)
+    proj.canvas_w, proj.canvas_h = int(canvas[0]), int(canvas[1])
+
+    ops, items, metas, cursor = [], [], [], 0
+    n = max(1, len(media))
+    for i, raw in enumerate(media):
+        p = _abs(root, raw)
+        if not p.exists():
+            raise ApiError("not_found", f"素材不存在：{p}",
+                           {"field": "media", "value": str(p)})
+        info = probe.probe(p, fps)
+        track = "A1" if info.kind == "audio" else "V1"
+        ops.append({"op": "insert_media", "path": str(p), "track": track,
+                    "at": cursor, "name": p.stem})
+        metas.append({"path": str(p), "name": p.stem, "kind": info.kind,
+                      "dur": int(info.dur), "has_audio": bool(info.has_audio),
+                      "track": track, "at": int(cursor)})
+        items.append(MediaItem(id=len(items) + 1, name=p.stem, kind=info.kind,
+                               dur=int(info.dur), src=str(p),
+                               has_audio=bool(info.has_audio)))
+        cursor += int(info.dur)
+        _tick(report, 2 + 10 * (i + 1) / n, f"导入 {p.name}（{info.dur} 帧）")
+
+    res = apply_ops(proj, ops, root=root, extra_roots=roots,
+                    max_ops=max(64, len(ops) + 8))
+    created = res.get("clips_created") or []
+    if len(created) != len(metas):
+        raise ApiError("internal",
+                       f"导入后片段数对不上：建了 {len(metas)} 条、回执 {len(created)} 条")
+    for meta, c in zip(metas, created):
+        meta["clip_id"] = int(c["clip_id"])
+    return proj, items, metas, res
+
+
+# ---------------------------------------------------------------- 2. transcribe
+def _transcribe(metas, fps: int, t_opts: dict, work: Path, report, flag=None) -> list:
+    """逐素材转写；返回 [(meta, segments 源时间)]。视频没音轨 / 静帧直接跳过。"""
+    todo = [m for m in metas
+            if m["kind"] == "audio" or (m["kind"] == "video" and m["has_audio"])]
+    out = []
+    n = max(1, len(todo))
+    for i, m in enumerate(todo):
+        _tick(report, 15 + 25 * (i + 1) / n, f"转写 {m['name']}")
+        d = analysis_mod.run(
+            "transcript", fps=fps, src=m["path"],
+            params={"model": t_opts.get("model"),
+                    "language": (t_opts.get("language") or None),
+                    "device": (t_opts.get("device") or None)},
+            report=None, flag=flag, work=work / "wav")
+        out.append((m, list(d.get("segments") or [])))
+    return out
+
+
+# ---------------------------------------------------------------- 3. cut
+def _silence_spans(metas, fps: int, c_opts: dict, work: Path, report) -> list:
+    """各素材的静音段 → 时间轴帧区间（已按 pad_s 收边）。"""
+    pad = max(0.0, float(c_opts.get("pad_s", 0.08)))
+    pad_f = _frames(pad, fps)
+    spans = []
+    todo = [m for m in metas
+            if m["kind"] == "audio" or (m["kind"] == "video" and m["has_audio"])]
+    n = max(1, len(todo))
+    for i, m in enumerate(todo):
+        _tick(report, 42 + 8 * (i + 1) / n, f"找静音 {m['name']}")
+        d = analysis_mod.run(
+            "silence", fps=fps, src=m["path"],
+            params={"noise_db": int(c_opts.get("noise_db", -32)),
+                    "min_s": float(c_opts.get("min_s", 0.35))},
+            work=work / "wav")
+        for a, b in (d.get("spans") or []):
+            a_f = m["at"] + _frames(a, fps) + pad_f
+            b_f = m["at"] + _frames(b, fps) - pad_f
+            if b_f - a_f >= 1:
+                spans.append((a_f, b_f))
+    return _merge(spans)
+
+
+def _rebuild_ops(proj, keep, report) -> list:
+    """把每条轨按保留区间重排：先删原片段，再按新位置重新插。
+
+    只重排"有源文件"的片段；文字 / 调整层不参与静音剪切（本来也没有声音）。
+    """
+    total = int(proj.duration)
+    new_starts, pos = [], 0
+    for a, b in keep:
+        new_starts.append((a, b, pos))
+        pos += (b - a)
+    if not new_starts:
+        raise ApiError("validation_failed",
+                       "静音剪切把整条时间线切空了（检查 noise_db / min_s）")
+
+    ops = []
+    for t in proj.tracks:
+        for c in list(t.clips):
+            if not c.src:
+                continue
+            ops.append({"op": "remove_clip", "clip_id": int(c.id)})
+
+    skipped = 0
+    for t in proj.tracks:
+        for c in list(t.clips):
+            if not c.src:
+                if c.start < total:
+                    skipped += 1
+                continue
+            for a, b, new in new_starts:
+                s, e = max(int(c.start), a), min(int(c.end), b)
+                if e - s < 1:
+                    continue
+                ops.append({"op": "insert_media", "path": c.src, "track": t.tag,
+                            "at": new + (s - a), "src_in": int(c.src_in) + (s - int(c.start)),
+                            "dur": e - s, "name": c.name})
+    if skipped:
+        report.append(f"{skipped} 条无源片段（文字/调整层）没参与静音剪切")
+    return ops
+
+
+def _map_range(f0: int, f1: int, keep) -> list:
+    """旧时间轴区间 → 新时间轴区间（穿过剪切点就断成多段）。"""
+    out = []
+    pos = 0
+    for a, b in keep:
+        s, e = max(int(f0), a), min(int(f1), b)
+        if e - s >= 1:
+            out.append((pos + (s - a), pos + (e - a)))
+        pos += (b - a)
+    return out
+
+
+# ---------------------------------------------------------------- 4. caption
+def _caption_ops(segments, keep, fps: int, c_opts: dict) -> tuple:
+    if not c_opts.get("enabled", True):
+        return [], 0
+    max_chars = int(c_opts.get("max_chars", 18))
+    min_frames = max(1, int(c_opts.get("min_frames", 8)))
+    style = dict(DEFAULT_OPTIONS["caption"]["style"])
+    if isinstance(c_opts.get("style"), dict):
+        style.update(c_opts["style"])
+
+    rows = []
+    for m, segs in segments:
+        base = int(m["at"])
+        src_frames = int(m["dur"])
+        for s in segs:
+            t0 = max(0.0, float(s.get("start") or 0.0))
+            t1 = min(src_frames / float(fps), float(s.get("end") or 0.0))
+            if t1 <= t0:
+                continue
+            f0 = base + _frames(t0, fps)
+            f1 = max(f0 + 1, base + _frames(t1, fps))
+            text = str(s.get("text") or "")
+            pieces = _split_text(text, max_chars)
+            if not pieces:
+                continue
+            for (nf0, nf1) in _map_range(f0, f1, keep):
+                span = max(1, nf1 - nf0)
+                # 一块文字按字数均分时间，均分不出来的按 min_frames 兜
+                weight = sum(len(x) for x in pieces) or 1
+                at = nf0
+                for i, piece in enumerate(pieces):
+                    share = max(1, int(round(span * len(piece) / weight)))
+                    dur = share if i < len(pieces) - 1 else max(1, nf1 - at)
+                    rows.append((at, max(min_frames, dur), piece))
+                    at += max(min_frames, dur)
+
+    rows.sort(key=lambda r: r[0])
+    ops, prev_end, dropped = [], 0, 0
+    for at, dur, text in rows:
+        at = max(at, prev_end)                       # 后一条不许压住前一条
+        if at >= _timeline_len(keep):
+            dropped += 1
+            continue
+        ops.append({"op": "add_text", "text": text, "at": at, "dur": max(1, dur),
+                    "track": "T1", "style": style})
+        prev_end = at + max(1, dur)
+    return ops, dropped
+
+
+def _timeline_len(keep) -> int:
+    return sum(b - a for a, b in keep)
+
+
+# ---------------------------------------------------------------- 5. render
+def _render(proj, root: Path, r_opts: dict, report, timeout_s: float = 3600.0) -> dict:
+    from PySide6.QtCore import QCoreApplication, QEventLoop, QTimer
+    from ..engine.exporter import Exporter, PROFILES
+
+    if QCoreApplication.instance() is None:
+        raise ApiError("internal",
+                       "出片要有 QCoreApplication 事件循环（--pipeline 入口已经建了）")
+    profile = str(r_opts.get("profile") or "h264")
+    if profile not in PROFILES:
+        raise ApiError("unsupported", f"不认识的编码档：{profile}",
+                       {"field": "render.profile", "value": profile,
+                        "allowed": sorted(PROFILES)})
+    out_dir = r_opts.get("out_dir") or (root / "runtime" / "exports")
+    out_dir = _abs(root, out_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+
+    exp = Exporter(root)
+    loop = QEventLoop()
+    done = {"path": "", "msg": "", "ok": False}
+
+    def on_done(path=""):
+        done["ok"], done["path"] = True, str(path or "")
+        loop.quit()
+
+    def on_fail(msg=""):
+        done["msg"] = str(msg or "")
+        loop.quit()
+
+    exp.progress.connect(lambda p: _tick(report, 75 + 20 * max(0.0, min(1.0, float(p) / 100.0)),
+                                         f"出片 {int(p)}%"))
+    exp.finished.connect(on_done)
+    exp.failed.connect(on_fail)
+    kwargs = dict(job=profile,
+                  out_dir=out_dir,
+                  burn_sub=bool(r_opts.get("burn_sub", True)),
+                  audio_on=bool(r_opts.get("audio_on", True)))
+    if r_opts.get("name"):
+        kwargs["name"] = str(r_opts["name"])
+    if r_opts.get("canvas"):
+        kwargs["canvas"] = (int(r_opts["canvas"][0]), int(r_opts["canvas"][1]))
+    t0 = time.perf_counter()
+    exp.start(proj, **kwargs)
+    guard = QTimer()
+    guard.setSingleShot(True)
+    guard.timeout.connect(loop.quit)
+    guard.start(int(timeout_s * 1000))
+    loop.exec()
+    sec = round(time.perf_counter() - t0, 1)
+    if not done["ok"]:
+        raise ApiError("render_failed",
+                       f"出片失败：{done['msg'] or '超时或被取消'}", {"ms": int(sec * 1000)})
+    p = Path(done["path"])
+    return {"path": str(p), "bytes": p.stat().st_size if p.exists() else 0, "sec": sec}
+
+
+# ---------------------------------------------------------------- 主流程
+def run(plan: dict, *, root, work=None, dry_run: bool = False,
+        report=None, flag=None) -> dict:
+    """跑一遍流水线，返回报告（可直接 json.dumps）。"""
+    if not isinstance(plan, dict):
+        raise ApiError("bad_request", "plan 要是对象")
+    root = Path(root)
+    work = Path(work or (root / "runtime" / "cache" / "pipeline"))
+    work.mkdir(parents=True, exist_ok=True)
+    fps = max(1, int(plan.get("fps") or 25))
+    canvas = plan.get("canvas") or [1920, 1080]
+    if (not isinstance(canvas, (list, tuple)) or len(canvas) != 2):
+        raise ApiError("bad_request", "canvas 要是 [w, h]", {"field": "canvas"})
+    canvas = (int(canvas[0]), int(canvas[1]))
+    roots = [Path(x) for x in (plan.get("extra_roots") or [])]
+    opts = _opts(plan)
+    dry = bool(dry_run or plan.get("dry_run"))
+    notes: list[str] = []
+    stages: dict = {}
+
+    # 1) build
+    t0 = time.perf_counter()
+    proj, items, metas, res = _build(plan, root, roots, fps, canvas, report)
+    stages["build"] = {"ms": _ms(t0), "clips": len(metas),
+                       "frames": int(proj.duration), "sec": round(proj.duration / fps, 2)}
+    _tick(report, 15, "导入完成")
+
+    # 2) transcribe
+    t0 = time.perf_counter()
+    if opts["transcript"].get("enabled", True):
+        segments = _transcribe(metas, fps, opts["transcript"], work, report, flag)
+    else:
+        segments = []
+        notes.append("options.transcript.enabled=false：没转写，字幕段为空")
+    stages["transcribe"] = {"ms": _ms(t0),
+                            "sources": len(segments),
+                            "segments": sum(len(s) for _, s in segments)}
+
+    # 3) cut
+    t0 = time.perf_counter()
+    before = int(proj.duration)
+    keep = [(0, before)]
+    cuts = []
+    if opts["cut"].get("silence", True):
+        cuts = _silence_spans(metas, fps, opts["cut"], work, report)
+        if cuts:
+            keep = _complement(cuts, before)
+            ops = _rebuild_ops(proj, keep, notes)
+            apply_ops(proj, ops, root=root, extra_roots=roots, max_ops=10 ** 6)
+    if opts["cut"].get("scenes"):
+        _tick(report, 52, "找场景切点")
+        d = analysis_mod.run("scenes", project=proj, fps=fps,
+                             params={"threshold": float(opts["cut"].get("threshold", 0.3))})
+        frames = sorted({int(x) for x in (d.get("frames") or []) if 0 < int(x) < proj.duration})
+        sop = []
+        for f in frames:
+            hit = next((c for c in proj.track_by_tag("V1").clips
+                        if c.start < f < c.end), None) if proj.track_by_tag("V1") else None
+            if hit is not None:
+                sop.append({"op": "split", "clip_id": int(hit.id), "at": f})
+        if sop:
+            apply_ops(proj, sop, root=root, extra_roots=roots, max_ops=10 ** 6)
+        stages["scenes"] = {"frames": len(frames), "splits": len(sop)}
+    stages["cut"] = {"ms": _ms(t0), "cuts": len(cuts),
+                     "before": before, "after": int(proj.duration),
+                     "removed": before - int(proj.duration)}
+
+    # 4) caption
+    t0 = time.perf_counter()
+    cap_ops, dropped = _caption_ops(segments, keep, fps, opts["caption"])
+    if cap_ops:
+        _tick(report, 60, f"字幕入轨 {len(cap_ops)} 条")
+        apply_ops(proj, cap_ops, root=root, extra_roots=roots, max_ops=10 ** 6)
+    stages["caption"] = {"ms": _ms(t0), "count": len(cap_ops), "dropped": dropped}
+
+    project_path = _abs(root, plan.get("project")
+                        or (work / f"{proj.name}-{time.strftime('%H%M%S')}.otio"))
+    render_info = {}
+    if dry:
+        notes.append("dry_run：工程与成片都没落盘")
+    else:
+        t0 = time.perf_counter()
+        from .server import save_with_backup
+        save_with_backup(proj, items, project_path)
+        stages["save"] = {"ms": _ms(t0), "path": str(project_path)}
+        if opts["render"].get("enabled", True):
+            t0 = time.perf_counter()
+            render_info = _render(proj, root, opts["render"], report)
+            stages["render"] = {"ms": _ms(t0), **render_info}
+            _tick(report, 100, "完成")
+        else:
+            notes.append("options.render.enabled=false：只出工程，不出片")
+
+    return {
+        "ok": True,
+        "dry_run": bool(dry),
+        "project": str(project_path),
+        "fps": fps,
+        "canvas": list(canvas),
+        "media": [{k: m[k] for k in ("path", "kind", "dur", "track", "at", "clip_id")
+                   if k in m} for m in metas],
+        "timeline": {"frames": int(proj.duration), "sec": round(proj.duration / fps, 2),
+                     "before_frames": before, "before_sec": round(before / fps, 2)},
+        "cuts": [list(c) for c in cuts],
+        "render": render_info,
+        "stages": stages,
+        "notes": notes,
+        "engine": _engine_tag(),
+    }
+
+
+def _engine_tag() -> str:
+    try:
+        from ..engine.compositor import ENGINE_TAG
+        return ENGINE_TAG
+    except Exception:                       # noqa: BLE001
+        return ""

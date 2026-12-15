@@ -197,7 +197,7 @@ def _op_insert_media(project: Project, op: dict, ctx: dict) -> None:
                            {"field": "at", "value": at,
                             "conflict_ids": [c.id for c in clash]})
     clip = Clip(id=_next_id(project), name=name, start=at, dur=dur,
-                src_in=src_in, src=str(p), track=track.tag, speed=speed)
+                src_in=src_in, src=str(p), track=track.kind, speed=speed)
     track.clips.append(clip)
     track.clips.sort(key=lambda c: c.start)
     ctx["created"].append({"op_index": ctx["i"], "clip_id": clip.id, "track": track.tag})
@@ -294,7 +294,7 @@ def _op_move(project: Project, op: dict, ctx: dict) -> None:
     if tgt is not track:
         track.clips.remove(clip)
         tgt.clips.append(clip)
-        clip.track = tgt.tag
+        clip.track = tgt.kind
     clip.start = start
     tgt.clips.sort(key=lambda c: c.start)
 
@@ -446,6 +446,90 @@ def _op_fx(project: Project, op: dict, ctx: dict) -> None:
     _apply_fx_stack(clip, stack)
 
 
+_TEXT_STYLE = {"size", "color", "outline", "outline_color", "align", "bg"}
+_TEXT_ALIGN = {"left", "center", "right", "左", "中", "右"}
+
+
+def _op_add_text(project: Project, op: dict, ctx: dict) -> None:
+    """往字幕轨放一条文字片段（契约第 9 节第 8 步那个 `[{text...}]`）。
+
+    文字片段没有源文件，所以只能走这条 op；`name` 就是文字内容（检查器双击可改）。
+    """
+    text = str(op.get("text") or "").strip()
+    if not text:
+        raise ApiError("bad_request", "add_text 缺 text", {"field": "text"})
+    if len(text) > 500:
+        raise ApiError("out_of_range", f"一条文字最多 500 字，收到 {len(text)}",
+                       {"field": "text", "value": len(text), "max": 500})
+    track = _track(project, op.get("track") or "T1")
+    if track.kind != "caption":
+        raise ApiError("validation_failed",
+                       f"{track.tag} 是 {track.kind} 轨，文字只能进字幕轨（caption）",
+                       {"field": "track", "value": track.tag, "track_kind": track.kind})
+    if track.locked:
+        raise ApiError("validation_failed", f"{track.tag} 已锁定",
+                       {"field": "track", "value": track.tag})
+    at = _int(op, "at", 0, lo=0)
+    dur = _int(op, "dur", None, lo=1)
+    if dur is None:
+        raise ApiError("bad_request", "add_text 缺 dur（帧）", {"field": "dur"})
+
+    raw = op.get("style") or {}
+    if not isinstance(raw, dict):
+        raise ApiError("bad_request", "style 要是对象", {"field": "style"})
+    bad = sorted(set(raw) - _TEXT_STYLE)
+    if bad:
+        raise ApiError("unsupported", f"style 里有不认识的键：{', '.join(bad)}",
+                       {"field": "style", "value": bad,
+                        "allowed": sorted(_TEXT_STYLE)})
+    style = {}
+    for key, val in raw.items():
+        if key == "size":
+            if isinstance(val, bool) or not isinstance(val, (int, float)) or int(val) != val:
+                raise ApiError("bad_request", "size 要是整数", {"field": "size", "value": val})
+            if not 8 <= int(val) <= 200:
+                raise ApiError("out_of_range", f"size 要在 8~200：{val}",
+                               {"field": "size", "value": val, "min": 8, "max": 200})
+            style[key] = int(val)
+        elif key == "outline":
+            if isinstance(val, bool) or not isinstance(val, (int, float)):
+                raise ApiError("bad_request", "outline 要是数字", {"field": "outline", "value": val})
+            if not 0 <= float(val) <= 20:
+                raise ApiError("out_of_range", f"outline 要在 0~20：{val}",
+                               {"field": "outline", "value": val, "min": 0, "max": 20})
+            style[key] = float(val)
+        elif key == "bg":
+            if isinstance(val, bool) or not isinstance(val, (int, float)) or not 0 <= float(val) <= 1:
+                raise ApiError("out_of_range", f"bg 是 0~1 的透明度：{val}",
+                               {"field": "bg", "value": val, "min": 0, "max": 1})
+            style[key] = float(val)
+        elif key in ("color", "outline_color"):
+            s = str(val or "").strip()
+            if not (s.startswith("#") and len(s) in (4, 7, 9)):
+                raise ApiError("bad_request", f"{key} 要是 #RRGGBB：{val}",
+                               {"field": key, "value": val})
+            style[key] = s
+        else:                                   # align
+            s = str(val or "").strip()
+            if s not in _TEXT_ALIGN:
+                raise ApiError("unsupported", f"align 不认识：{val}",
+                               {"field": "align", "value": val,
+                                "allowed": sorted(_TEXT_ALIGN)})
+            style[key] = s
+
+    clash = _overlaps(track, at, dur)
+    if clash:
+        raise ApiError("validation_failed",
+                       f"{track.tag} 在 {at}~{at + dur} 已有文字，会压在一起",
+                       {"field": "at", "value": at,
+                        "conflict_ids": [c.id for c in clash]})
+    clip = Clip(id=_next_id(project), name=text, start=at, dur=dur,
+                track=track.kind, text=style)
+    track.clips.append(clip)
+    track.clips.sort(key=lambda c: c.start)
+    ctx["created"].append({"op_index": ctx["i"], "clip_id": clip.id, "track": track.tag})
+
+
 OPS = {
     "insert_media": _op_insert_media,
     "remove_clip": _op_remove_clip,
@@ -455,6 +539,7 @@ OPS = {
     "set_attr": _op_set_attr,
     "set_param": _op_set_param,
     "fx": _op_fx,
+    "add_text": _op_add_text,
 }
 
 
@@ -466,7 +551,8 @@ def _commit(project: Project, fresh: Project) -> None:
 
 
 def apply_ops(project: Project, ops, *, dry_run: bool = False,
-              root=None, extra_roots=None, path: str = "") -> dict:
+              root=None, extra_roots=None, path: str = "",
+              max_ops: int = MAX_OPS) -> dict:
     """校验并应用一批 ops；返回契约第 6 节那个形状的回包。
 
     `dry_run=True` 时也真的在副本上跑一遍（否则算不出"总长 215→58 秒"），
@@ -474,9 +560,9 @@ def apply_ops(project: Project, ops, *, dry_run: bool = False,
     """
     if not isinstance(ops, list) or not ops:
         raise ApiError("bad_request", "ops 要是非空数组", {"field": "ops"})
-    if len(ops) > MAX_OPS:
-        raise ApiError("bad_request", f"一批最多 {MAX_OPS} 条，收到 {len(ops)}",
-                       {"field": "ops", "max": MAX_OPS})
+    if max_ops and len(ops) > max_ops:
+        raise ApiError("bad_request", f"一批最多 {max_ops} 条，收到 {len(ops)}",
+                       {"field": "ops", "max": max_ops})
     root_p = Path(root) if root else Path.cwd()
     roots = [root_p] + [Path(p) for p in (extra_roots or [])]
     before_dur = int(project.duration)

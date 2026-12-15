@@ -2,6 +2,61 @@
 
 按版本倒序。每条都带实测数字，不做「已优化」这类空话。
 
+### v0.8.42 · 全自动流水线：一条命令把素材变成成片（2026-12-15）
+
+阶段 3 第二块。给 3 条不同长度的素材，一条命令跑完导入 → 转写 → 按静音切 → 字幕对齐 → 出片，
+人工只看成片。仍然**不动 GUI**。
+
+**1. 五段流水线**
+
+`python -m app.main --pipeline plan.json`。`plan` 里给 `media`（顺序即时间顺序）、`fps`、`canvas`、
+可选 `project` / `extra_roots` / `dry_run` 与 `options{transcript,cut,caption,render}`。
+
+- `build`：`insert_media` 顺序铺 V1/A1，同时填素材库；
+- `transcribe`：逐素材走 `/v1/analysis` 的 `transcript`（视频没音轨直接跳过）；
+- `cut`：静音段换成时间轴帧区间、按 `pad_s` 收边、合并后取补，再用 ripple 删除重排
+  （每条轨「先删原片段、再按新位置重插」，源内点按偏移重算），可选按场景切点补 `split`；
+- `caption`：按标点切句 → 按字数均分时间 → `prev_end` 防重叠 → `min_frames` 兜底，
+  最后按「旧时间轴 → 新时间轴」映射，跨切点自动断成多段；
+- `render`：`Exporter` + `QEventLoop` 阻塞出片。
+
+全程无界面，但**所有写入仍走 `ops.apply_ops`** 的事务语义（一条不过整批拒绝）；`apply_ops` 新增
+`max_ops` 形参，流水线一次写几百条不受默认 200 上限拦。
+
+**2. MCP 侧第 10 个 tool**
+
+`pigcut_pipeline`（`plan` 对象 + `timeout_s`）：把 plan 落盘到 `runtime\cache\mcp_pipeline\`，用
+`python -m app.main --pipeline` 起**子进程**跑，从 stdout 尾部取报告 —— 不与不建窗的 `--api`
+抢同一个工程文件。
+
+**3. 修掉一个阶段 1 就带进来的真 bug：成片没声音**
+
+ops 建片段时把 `clip.track` 写成了轨道**标签**（`V1`/`A1`/`T1`），而模型与引擎约定的值是轨道
+**kind**（`video`/`voice`/`caption`/`overlay`/`bgm`/`adjust`）。`compositor._mix_clips()` 用
+`c.track in AUDIO_KINDS`（`voice`/`bgm`）筛音频，标签永远匹配不上，所以首跑成片只有画面：
+`ffprobe -show_streams` 只回一条 `codec_type=video`。`insert_media` / `move` / `add_text` 三处全改成写
+`track.kind`；op 入参仍是 `V1`/`A1`/`T1` 这类标签（查轨走 `find_track`，只比 `t.tag`），文档不用动。
+改完成片是 aac 立体声，音轨时长与画面一致（398 帧 / 15.92 s）。这个 bug 同时影响阶段 1/2 所有
+经 `/v1/ops` 插进来的片段。
+
+**4. 首跑数字**（`scene_demo.mp4` 10 s + `voice.wav` 11.42 s + `line1.wav` 3.21 s，fps 25、
+画布 1280×720、字幕 16 字、h264）
+
+| 段 | 耗时 | 结果 |
+| --- | --- | --- |
+| build | 748 ms | 3 条素材 / 616 帧 |
+| transcribe | 80.4 s | 3 素材 / 7 段 |
+| cut | 1.41 s | 6 刀，616 → 398 帧（去掉 218 帧） |
+| caption | 2 ms | 7 条落在 T1 |
+| render | 1.11 s | 103,321 B / 398 帧 / 15.92 s |
+
+**5. 用例**
+
+- 新增 `tools\_test_pipeline.py` 44 项：切句/取补/时间轴映射的边界、`add_text` 与 `insert_media`
+  的 track 口径（片段上必须是 kind）、事务回滚、`max_ops` 放开、端到端 3 条不同长度素材
+  真转写真出片（帧数 = 时间线帧数、成片有 audio 流、字幕白字像素占比、工程回读字幕不压字）；
+- `tools\_test_mcp.py` 同步到 10 个 tool 并补 pipeline 段，34 项全绿。
+
 ### v0.8.41 · AI 接口阶段 3 第一块：MCP 壳（2026-12-15）
 
 把 `/v1/*` 包成 MCP server，走 **stdio 换行分隔 JSON-RPC 2.0**（不是 Content-Length 那种 LSP 封装），

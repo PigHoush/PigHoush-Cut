@@ -141,7 +141,61 @@ TOOLS = [
                  "description": "[起帧, 止帧]，不给就全片"},
         "canvas": {"type": "array", "items": {"type": "integer"}, "description": "[宽, 高]"},
         "out_dir": {"type": "string", "description": "导出目录，必须在 runtime\\exports 或白名单内"}}),
+    _t("pigcut_pipeline", "全自动流水线：给一组素材，一条命令跑完「导入 → 转写 → 按静音/场景切 → "
+                          "字幕入轨 → 出片」，回报告（工程路径、剪切前后时长、字幕条数、成片路径）。"
+                          "它自己起独立进程跑，不与 --api 抢同一个工程；跑完在报告里给新工程路径。",
+       {"plan": {"type": "object", "description":
+                 "计划对象：{name, media:[路径...], project?: 落盘路径, fps?, canvas?:[w,h], "
+                 "dry_run?, options?:{transcript?, cut?:{silence,pad_s,min_s,scenes}, "
+                 "caption?:{enabled,max_chars}, render?:{enabled,profile,out_dir,name}}}"},
+        "timeout_s": {"type": "integer", "description": "最长跑多久，默认 3600 秒"}},
+       ("plan",)),
 ]
+
+
+def _pipeline_tool(args: dict) -> dict:
+    """全自动流水线：把 plan 写成文件、起一个 `--pipeline` 子进程跑完，回它的报告。
+
+    为什么开子进程而不是自己 import 着跑：流水线要写工程文件，而 `--api` 可能正开着
+    同一个文件。独立进程 + 独立工程路径才是单写者，壳本身仍然只当代理。
+    """
+    plan = args.get("plan")
+    if not isinstance(plan, dict) or not plan.get("media"):
+        return {"content": [{"type": "text",
+                             "text": "plan 要是带 media 数组的对象（先看 pigcut_pipeline 的 schema）"}],
+                "isError": True}
+    work = ROOT / "runtime" / "cache" / "mcp_pipeline"
+    work.mkdir(parents=True, exist_ok=True)
+    plan_file = work / f"plan-{time.strftime('%Y%m%d-%H%M%S')}-{os.getpid()}.json"
+    plan_file.write_text(json.dumps(plan, ensure_ascii=False, indent=2), encoding="utf-8")
+    env = dict(os.environ)
+    env.setdefault("PIGCUT_NO_PROXY", "1")
+    env.setdefault("PYTHONIOENCODING", "utf-8")
+    timeout = float(args.get("timeout_s") or 3600)
+    try:
+        r = subprocess.run([sys.executable, "-m", "app.main", "--pipeline", str(plan_file)],
+                           cwd=str(ROOT), env=env, capture_output=True, text=True,
+                           timeout=timeout, creationflags=0x08000000)
+    except subprocess.TimeoutExpired:
+        return {"content": [{"type": "text",
+                             "text": f"流水线超时（{int(timeout)}s）：{plan_file}"}],
+                "isError": True}
+    out = (r.stdout or "").strip()
+    if r.returncode != 0:
+        tail = (out or r.stderr or "").strip().splitlines()[-12:]
+        return {"content": [{"type": "text",
+                             "text": f"流水线失败（exit={r.returncode}）：\n" + "\n".join(tail)}],
+                "isError": True}
+    # stdout 前面是进度行，最后一段是报告 JSON
+    start = out.rfind("\n{")
+    body = out[start + 1:] if start >= 0 else out
+    try:
+        report = json.loads(body)
+    except json.JSONDecodeError:
+        return {"content": [{"type": "text", "text": _clip(out)}], "isError": False}
+    return {"content": [{"type": "text", "text": _clip(json.dumps(report, ensure_ascii=False,
+                                                                  indent=1))}],
+            "isError": False}
 
 
 def _clip(text: str) -> str:
@@ -252,6 +306,9 @@ def call_tool(client: Client, name: str, args: dict) -> dict:
                 r = dict(r or {})
                 r["_hint"] = "出片在跑，用 pigcut_job(job_id) 轮询到 done 拿 out_path"
             return text(r) if code in (200, 202) else err(f"出片请求失败 {code}：{r}")
+
+        if name == "pigcut_pipeline":
+            return _pipeline_tool(args)
 
         return err(f"没有这个 tool：{name}")
     except ApiDown as e:

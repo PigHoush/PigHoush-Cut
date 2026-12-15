@@ -1,7 +1,7 @@
 r"""MCP 壳验收（阶段 3 第一块）：真起服务 + 真起 `python -m app.api.mcp` 子进程，走 stdio 收发。
 
 覆盖：
-1. 握手：initialize / ping / tools/list（9 个 tool，schema 齐全）
+1. 握手：initialize / ping / tools/list（10 个 tool，schema 齐全）
 2. 读：version / state / media / clip
 3. 抽帧：inline 回 image/png（base64 解出来真是 PNG），inline=false 只回 meta
 4. 分析：scenes 同步 200；transcript 转 job → pigcut_job 轮询到 done
@@ -133,11 +133,11 @@ def main() -> int:
 
     tools = (m.call("tools/list").get("result") or {}).get("tools") or []
     names = [t["name"] for t in tools]
-    check("tools/list 有 9 个 tool", len(tools) == 9, names)
-    check("9 个名字都对得上",
+    check("tools/list 有 10 个 tool", len(tools) == 10, names)
+    check("10 个名字都对得上",
           names == ["pigcut_version", "pigcut_state", "pigcut_clip", "pigcut_media",
                     "pigcut_frame", "pigcut_analysis", "pigcut_ops", "pigcut_job",
-                    "pigcut_render"], names)
+                    "pigcut_render", "pigcut_pipeline"], names)
     check("每个 tool 都有 inputSchema",
           all(isinstance(t.get("inputSchema"), dict) and "properties" in t["inputSchema"]
               for t in tools), [t["name"] for t in tools if "inputSchema" not in t])
@@ -231,8 +231,31 @@ def main() -> int:
     r = m.tool("pigcut_ops", {"ops": [{"op": "trim", "clip_id": cid, "end": -5}]})
     check("非法 op → isError（整批拒绝）", r.get("isError") is True, m.text_of(r)[:160])
 
-    # ---------- 6 错误路径
-    print("\n[6] 协议级错误")
+    # ---------- 6 流水线（子进程跑 plan）
+    print("\n[6] 全自动流水线 pigcut_pipeline")
+    plan = {
+        "name": "_mcp_pipe",
+        "media": [str(VOICE)],
+        "fps": 25, "canvas": [640, 360],
+        "options": {"transcript": {"enabled": False},
+                    "cut": {"silence": False},
+                    "caption": {"enabled": False},
+                    "render": {"enabled": True, "profile": "h264",
+                               "out_dir": str(ROOT / "runtime" / "exports" / "_mcp_test")}},
+    }
+    r = m.tool("pigcut_pipeline", {"plan": plan, "timeout_s": 240}, timeout=300)
+    pl = m.json_of(r)
+    check("pipeline 跑通（ok=true，有 stages）", r.get("isError") is False
+          and pl.get("ok") is True and isinstance(pl.get("stages"), dict), m.text_of(r)[:300])
+    out = (pl.get("render") or {}).get("path") or ""
+    check("pipeline 出片文件存在", bool(out) and Path(out).exists(), out)
+    check("pipeline 报告里带工程路径",
+          bool(pl.get("project")) and Path(pl["project"]).exists(), pl.get("project"))
+    r = m.tool("pigcut_pipeline", {"plan": {"media": []}})
+    check("空 plan → isError（不崩）", r.get("isError") is True, m.text_of(r)[:160])
+
+    # ---------- 7 错误路径
+    print("\n[7] 协议级错误")
     r = m.call("nope/nothing")
     check("未知 method → -32601", (r.get("error") or {}).get("code") == -32601, r)
     r = m.call("tools/call", {"name": "pigcut_nope", "arguments": {}})

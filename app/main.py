@@ -49,6 +49,8 @@ def main() -> int:
         return mcp_main(rest[:i] + rest[i + 1:])
     if "--run-plan" in sys.argv[1:]:
         return _run_plan()
+    if "--pipeline" in sys.argv[1:]:
+        return _run_pipeline()
     from app.ui.main_window import run
     return run()
 
@@ -226,6 +228,47 @@ def _run_plan() -> int:
         if not dry:
             save_with_backup(project, media, project_path)
             res["saved"] = str(project_path)
+    except ApiError as e:
+        print(json.dumps(e.as_dict(), ensure_ascii=False, indent=2), flush=True)
+        return 2
+    print(json.dumps(res, ensure_ascii=False, indent=2), flush=True)
+    return 0
+
+
+def _run_pipeline() -> int:
+    """`--pipeline <json>`：全自动流水线（导入 → 转写 → 剪切 → 字幕 → 出片）。
+
+    一条命令跑完，报告原样打 JSON 到 stdout；退出码 0 表示工程与成片都落地。
+    出片要 QCoreApplication（Exporter 的 QProcess 信号要有人转），这里建一个空的。
+    """
+    import json
+
+    from app.roots import ROOT
+    from app.api.schema import ApiError
+    from app.api.pipeline import run as run_pipeline
+
+    raw = _opt_value(sys.argv[1:], "--pipeline")
+    if not raw:
+        print("[pipeline] 缺 JSON 路径：--pipeline plan.json", flush=True)
+        return 2
+    src = Path(raw)
+    if not src.exists():
+        print(f"[pipeline] 计划文件不存在：{src}", flush=True)
+        return 2
+    try:
+        doc = json.loads(src.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as e:
+        print(f"[pipeline] 读不了这份 JSON：{e}", flush=True)
+        return 2
+
+    from PySide6.QtCore import QCoreApplication
+    app = QCoreApplication.instance() or QCoreApplication(sys.argv[:1])   # noqa: F841
+
+    def report(pct, msg):
+        print(f"[pipeline] {int(pct):3d}% {msg}", flush=True)
+
+    try:
+        res = run_pipeline(doc, root=ROOT, report=report)
     except ApiError as e:
         print(json.dumps(e.as_dict(), ensure_ascii=False, indent=2), flush=True)
         return 2
