@@ -85,3 +85,4 @@ desktop.ini
 !tools/_shot_v0830.py
 !docs/v0830.png
 selftest.txt
+!tools/_test_api_cancel.py

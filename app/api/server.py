@@ -528,6 +528,11 @@ class ApiServer:
         if not self._render_busy.acquire(blocking=False):
             job.update(status="failed", log_tail="已有渲染在跑", ended_at=time.time())
             return
+        if job.get("status") == "cancelled":
+            # 排队时就被 DELETE 掉了：别再起 ffmpeg，否则白占一趟 CPU 还留半成品
+            job["ended_at"] = job.get("ended_at") or time.time()
+            self._render_busy.release()
+            return
         job.update(status="running", started_at=time.time())
         try:
             exp = Exporter(self.root)
@@ -568,7 +573,11 @@ class ApiServer:
             if data.get("out_dir"):
                 p = Path(str(data["out_dir"]))
                 kwargs["out_dir"] = p if p.is_absolute() else self.root / p
-            exp.start(self._proj_copy(), **kwargs)
+            if job.get("status") == "cancelled":
+                # DELETE 正好赶在起 ffmpeg 之前：别开这一趟
+                return
+            out = exp.start(self._proj_copy(), **kwargs)
+            job["_out_path"] = str(out or "")           # 取消时要按它清半成品
             # 3 秒兜底：ffmpeg 有时连 failed 都不发就退了
             guard = QTimer()
             guard.setSingleShot(True)
@@ -576,6 +585,7 @@ class ApiServer:
             guard.start(1000 * 60 * 60)
             loop.exec()
             if job.get("status") == "cancelled":
+                job["cleaned"] = self._drop_cancelled(job)
                 return
             if done["ok"]:
                 job.update(status="done", progress=1.0)
@@ -590,6 +600,38 @@ class ApiServer:
             job.pop("_exporter", None)
             self._render_busy.release()
 
+
+    def _drop_cancelled(self, job: dict) -> str:
+        """取消后清掉这一趟留下的半成品（实测取消会留 0 字节同名 mp4）。
+
+        只删本 job 自己写的那个文件：路径来自 Exporter.target() 的「工程名_时间戳」
+        命名，且在导出白名单内、mtime 不早于本趟开始时间；用户原有的成片碰不到。
+        """
+        raw = str(job.get("_out_path") or "")
+        if not raw:
+            return ""
+        p = Path(raw)
+        try:
+            if not p.is_file() or not self._inside_export(p):
+                return ""
+            t0 = float(job.get("started_at") or 0)
+            if t0 and p.stat().st_mtime + 2.0 < t0:
+                return ""
+            # ffmpeg 刚被 kill，句柄可能还占着：Windows 上会 PermissionError，
+            # 给它最多 3 秒退干净再删，删不掉就老实回空串（别在 finally 里抛）
+            for i in range(16):
+                try:
+                    p.unlink()
+                    return str(p)
+                except PermissionError:
+                    if i == 15:
+                        return ""
+                    time.sleep(0.2)
+                except OSError:
+                    return ""
+        except OSError:
+            return ""
+        return ""
 
 # -------------------------------------------------- 抽帧 / 分析（阶段 2）
     @staticmethod

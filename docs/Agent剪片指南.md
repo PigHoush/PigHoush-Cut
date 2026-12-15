@@ -192,7 +192,7 @@ curl -s -X DELETE -H "X-PigCut-Token: $TOK" http://127.0.0.1:8799/v1/job/j3
 # {"ok": true, "id": "j3", "status": "cancelled"}
 ```
 
-取消是"让 ffmpeg 早退"，不是删文件：`runtime\exports` 里会留一个 **0 字节**的同名 mp4（实测 `agent_guide_cancel_20261216-004146.mp4` 0 B）。要干净就自己删，别把它当成品去校验大小。
+取消 = 让 ffmpeg 早退 + 服务端收拾残局（v0.8.47 起）：回包多一个 `cleaned`，是本趟那个半成品被删掉的路径（没生成过文件则是空串）。**`DELETE` 只同步改状态，清理在渲染线程收尾时做** —— 刚发完就查 `/v1/job` 可能看不到 `cleaned`，要等这个键出现、或导出目录里同名文件消失，才算收完。删不掉时（比如文件被别的进程占着）`cleaned` 为空，文件会留 0 字节，仍按老规矩当残留处理。
 
 **HTTP 这一层没有 `wait_s`**，等不了就自己 sleep 再查；想服务端一次等到终态，直接用 MCP 的 `pigcut_job(job_id, wait_s=300)`。
 
@@ -373,4 +373,4 @@ python -m app.main --pipeline runtime\cache\plan.json
 
 ---
 
-**改动记录**：v0.8.46 新增本文；2026-12-16 补第 5 步的实测样例（`POST /v1/render` 真出片、job 轮询、SSE 完整进度序列、DELETE 取消）。文中所有回包都是在 `runtime\cache\doc_demo\demo.otio`（`projects\存读演示.otio` 的副本）上起 `--api --port 8799` 实跑抓的。
+**改动记录**：v0.8.46 新增本文；2026-12-16 v0.8.47 取消会清半成品（§5 取消段）；2026-12-16 补第 5 步的实测样例（`POST /v1/render` 真出片、job 轮询、SSE 完整进度序列、DELETE 取消）。文中所有回包都是在 `runtime\cache\doc_demo\demo.otio`（`projects\存读演示.otio` 的副本）上起 `--api --port 8799` 实跑抓的。

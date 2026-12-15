@@ -2,6 +2,34 @@
 
 按版本倒序。每条都带实测数字，不做「已优化」这类空话。
 
+### v0.8.47 · 取消出片不再留半成品（2026-12-16）
+
+v0.8.46 写《Agent 剪片指南》第 5 步实测时抓到一条：`DELETE /v1/job/{id}` 只把状态改
+`cancelled` + kill ffmpeg，导出目录里会留一个 0 字节同名 mp4（实测
+`agent_guide_cancel_20261216-004146.mp4` 0 B）。agent 看到「有文件」很容易当成品往下传。
+
+**1. `_drop_cancelled()`：只删本趟自己写的那个文件**
+
+渲染线程收尾时（`loop.exec()` 返回、状态 `cancelled`）按 job 记下的 `_out_path` 反查删除。
+三道闸门缺一不删：路径必须过 `_inside_export()`（`runtime/exports` + 工程根 +
+`api_extra_roots`）；`mtime` 不早于本趟 `started_at` − 2 s（老成片、别人的产物放过）；
+Windows 上 ffmpeg 刚被 kill 时句柄可能还占着，`PermissionError` 每 0.2 s 重试、最多 3 s，
+仍删不掉就回空串、不抛。回包新增 `cleaned`（删掉的路径，没删为空）；`_out_path` 仍按下划线
+私有键在 `job()` 里过滤，不外泄。
+
+**2. 两处取消竞态**
+
+排队时就被 DELETE 的 job：worker 起来先看状态，`cancelled` 就直接放掉 `_render_busy`
+返回（以前会把状态顶回 `running` 照渲一趟）；`exp.start()` 之前再查一次状态，赶在这一瞬
+取消的也不开 ffmpeg。
+
+**3. 用例 `tools\_test_api_cancel.py` 16 项**
+
+真渲 640×360 全片、等目标文件出现后取消 → `cleaned` 等于该路径且目录清空；排队取消后
+2.5 s 仍 `cancelled` 且不产文件；正常跑完 320×180 后成片在、不带 `cleaned`；另两条静态
+断言（清理前过白名单、清理前比 mtime），防止以后被顺手改成无条件 `unlink`。
+
+
 ### v0.8.46 · 接入范围 / 写权限持久化 / 弹窗胶囊（2026-12-15）
 
 v0.8.45 之后 agent 已经能改能撤能看进度，但接入方式还锁死在「本机 + 可写」两件默认上，
