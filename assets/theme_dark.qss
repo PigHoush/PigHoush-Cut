@@ -86,6 +86,10 @@ QPushButton#TabBtn {
     color: #98A2B3; font-size: 11px; padding: 2px 8px; min-height: 24px;
 }
 QPushButton#TabBtn:hover { color: #E7EAF0; background: #1E222A; }
+/* v0.8.37：原先没有 :disabled 规则，QSS 的 color 压掉了 Qt 默认的置灰效果，
+   「这页对这个片段没有参数」的页签看着和能点的没区别，点下去是一片空白。
+   这里显式给一档更暗的字色。 */
+QPushButton#TabBtn:disabled { color: #4A5261; background: transparent; }
 QPushButton#TabBtn:checked { color: #EAF3FE; background: #22303F; border-color: #34506B; font-weight: 600; }
 QPushButton#TabBtn2:checked { color: #EAF3FE; background: #22303F; border-color: #34506B; }
 

@@ -1249,14 +1249,25 @@ class TimelineView(QWidget):
             avail = r.width() - (16 if selected else 12) - off
             ty, th = r.y(), r.height()
             if c.track in ("voice", "bgm"):
-                ty, th = r.y(), 15
+                # v0.8.37：原来 ty=r.y()、th=15，字的顶端正好压在片段上沿的圆角裁切上，
+                # 名字被削掉一截，还和 0 dB 音量线糊在一起。下移 3px 留出呼吸位。
+                ty, th = r.y() + 3, 15
             # 有胶片时名字压在画面上，垫一层半透明底 + 白字保证可读
-            if c.track in ("video", "overlay") and self.thumb_provider is not None and c.src:
+            # v0.8.37：底色和字色原来写死黑白，浅色主题下变成一块纯黑药丸。
+            # 改走主题映射：深色仍是半透明黑 + 白字，浅色是半透明白 + 深字。
+            # 音频轨也用同一块药丸——否则字直接压在波形和音量线上，等于没底。
+            if c.track in ("video", "overlay", "voice", "bgm") and (
+                c.track in ("voice", "bgm") or (self.thumb_provider is not None and c.src)
+            ):
                 tw = min(fm.horizontalAdvance(text) + 12, max(24, r.width() - 10))
                 p.setPen(Qt.NoPen)
-                p.setBrush(QColor(0, 0, 0, 230))
-                p.drawRoundedRect(QRect(r.x() + 4 + off, r.y() + 3, tw, 17), 3, 3)
-                p.setPen(QColor("#FFFFFF"))
+                p.setBrush(_c4(0, 0, 0, 230))
+                # v0.8.37：药丸原来固定画在 r.y()+3、高 17，而文字是按整行 46px 垂直居中，
+                # 两者中线差 11 px —— 药丸顶在片段上沿、字飘在下面，等于没垫底。
+                # 改成跟着文字那一段一起居中。
+                p.drawRoundedRect(
+                    QRect(r.x() + 4 + off, max(r.y() + 1, ty + (th - 17) // 2), tw, 17), 3, 3)
+                p.setPen(_c("#FFFFFF"))
             p.drawText(QRect(r.x() + 6 + off, ty, avail, th),
                        Qt.AlignVCenter | Qt.AlignLeft,
                        self._elided(8, text, avail))

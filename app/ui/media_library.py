@@ -326,12 +326,15 @@ class MediaCard(QFrame):
         p.drawText(badge, Qt.AlignCenter, txt)
 
         # 名称
+        # v0.8.37：原先画的是 `tag or name`，而导入时 tag 被填成「1280×720」，
+        # 于是所有视频卡都只显示分辨率、认不出是哪个素材。卡片只有一行副标题的
+        # 宽度，先给名字；分辨率与场景标签留在 tooltip 里（见 _refresh_tip）。
         name_r = QRect(r.x() + 5, tr.bottom() + 5, r.width() - 10, self.ch - self.th - 8)
         p.setPen(QColor(P["text"]))
         f2 = QFont("Microsoft YaHei UI", 9)
         p.setFont(f2)
         p.drawText(name_r, Qt.AlignLeft | Qt.AlignVCenter,
-                   QFontMetrics(f2).elidedText(self.item.tag or self.item.name,
+                   QFontMetrics(f2).elidedText(self.item.name or self.item.tag,
                                                Qt.ElideRight, name_r.width()))
 
         # 描边：选中用强调色，hover 用弱一档

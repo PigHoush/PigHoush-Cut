@@ -83,6 +83,8 @@ QPushButton#TabBtn {
     color: #66707F; font-size: 11px; padding: 2px 8px; min-height: 24px;
 }
 QPushButton#TabBtn:hover { color: #1E2530; background: #F4F7FC; }
+/* v0.8.37：补 :disabled，否则 QSS 的 color 把 Qt 的置灰盖掉，不可点的页签看不出区别 */
+QPushButton#TabBtn:disabled { color: #B9C2CE; background: transparent; }
 QPushButton#TabBtn:checked { color: #1F63B0; background: #EAF2FE; border-color: #C7DFF8; font-weight: 600; }
 QPushButton#TabBtn2:checked { color: #1F63B0; background: #EAF2FE; border-color: #C7DFF8; }
 

@@ -1798,6 +1798,13 @@ class Inspector(QWidget):
                   "chroma_card", "xfade_card")),
         ("智能", ("smart_card", "mc_card")),
     )
+    # v0.8.37：页签 tooltip 说清「这页什么时候能用」，置灰时鼠标停上去也知道原因
+    _PAGE_TIP = {
+        "基础": "变换 / 时间 / 音画 / 混合 —— 所有片段通用",
+        "文字": "文字样式、花字、贴纸、配音 —— 只对字幕 / 花字 / 贴纸片段开放",
+        "效果": "特效链、描边、裁切、蒙版、抠色、转场 —— 只对视频 / 画中画 / 调整层开放",
+        "智能": "智能构图、防抖、抠像、多机位 —— 只对视频 / 画中画片段开放",
+    }
 
     def _build_pages(self, lay, with_bar: bool = True):
         # v0.8.30：这层页签是「属性」大页里的二级分类，和顶上「属性/调色/音频/AI」
@@ -1847,6 +1854,7 @@ class Inspector(QWidget):
             pl.addStretch(1)
             b = QPushButton(name)
             b.setObjectName("TabBtn")
+            b.setToolTip(self._PAGE_TIP.get(name, ""))
             b.setCheckable(True)
             b.setChecked(i == 0)
             group.addButton(b, i)
@@ -1874,6 +1882,12 @@ class Inspector(QWidget):
         if not getattr(self, "_pages", None):
             return
         idx = max(0, min(int(idx), len(self._pages) - 1))
+        # v0.8.37：置灰的页不许切过去。命令面板、快捷键是绕过按钮 setEnabled 直接
+        # 调这个方法的，原来能切到一页一张卡都没有的空白页，看着像界面坏了。
+        btn = self._page_btns[idx] if idx < len(self._page_btns) else None
+        if (btn is not None and not btn.isEnabled()
+                and idx != self._page_stack.currentIndex()):
+            return
         self._page_stack.setCurrentIndex(idx)
         # 换页后高度跟着换（_PageStack 只报当前页），要让上层滚动区重算一次
         self._page_stack.updateGeometry()
@@ -3490,6 +3504,11 @@ class Inspector(QWidget):
             self.clear(count)
             self._sync_batch_ui(count)
             self._sync_caption_batch(count)      # v0.7.73 多选字幕：只开样式卡
+            # v0.8.37：clear() 里的 _sync_pages 是在「批量卡还没点亮」时算的，
+            # 于是多选花字/贴纸时「文字」页签被判成空页置了灰 —— 卡片明明已经
+            # 显示出来了，页签却点不进去（v0.8.37 给 _switch_page 加护栏后变成
+            # 真的进不去）。批量卡 / 字幕批量卡状态定下来之后再同步一次。
+            self._sync_pages()
             self.hint.setVisible(True)
             return
         self._clip = clip
