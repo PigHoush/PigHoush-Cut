@@ -2,6 +2,36 @@
 
 按版本倒序。每条都带实测数字，不做「已优化」这类空话。
 
+### v0.8.40 · AI 接口阶段 2：抽帧 + 分析四条链（2026-12-15）
+
+按契约第 5 节，把 `/v1/frame` 与 `/v1/analysis` 接进接口层，仍然**不碰 GUI**。
+
+**1. `app/api/analysis.py`：四条链各一段，转写与检测不重复造轮子**
+
+| kind | 落到 | 返回 |
+|---|---|---|
+| `transcript` | `ai_jobs.transcribe()` | `{segments[{start,end,text}], count, language, duration, model, cached}` |
+| `silence` | `ai_jobs.detect_silence()` | `{spans[[a,b]], count}` |
+| `scenes` | `ai_jobs.detect_scenes()`（只扫 V1） | `{frames, count, fps}` |
+| `beats` | `onset.analyze()` + 按 fps 换算 | `{beats, frames, bpm, sec, count, fps}` |
+
+- 转写要 wav，`extract_wav()` 用 `ffmpeg -ac 1 -ar 16000` 抽一条，缓存键是「路径 + mtime_ns + 大小」的 sha1 前 12 位 —— 同一素材重跑不再重抽（实测第二次 0 秒返回 wav）。
+- `transcribe()` 新增 `device=None` 形参，透传给内部 `_load(model, device)`；接口默认给 `cpu`（本机 GPU 常被生成式任务占着），显式 `allow_gpu=1` 才上 CUDA。
+
+**2. `/v1/frame`：真渲一帧，1 次/秒**
+
+落 `runtime\cache\api_frames\f<帧号6位>_<宽>.png`，走 `render_still_sync(..., proxy=True, timeout=20)`；`meta=1` 返 JSON 带绝对路径，否则直接回 PNG 字节。踩到一个坑：`_frame` 里忘了先 `mkdir` 帧目录 → ffmpeg 写不进去、`returncode != 0`，接口只报「这一帧没渲出来」，看不出是路径问题；补 `mkdir` 后 960×540 / 640×360 两种宽度都出真 PNG（魔数 `\x89PNG` 校验）。
+
+**3. 同步等 10 秒，超了转 job**
+
+`/v1/analysis` 起 worker 线程后最多等 10 s：`silence` / `beats` / `scenes` 都在 1~3 s 内直接 200 给结果；`transcript` 实测 11 s 素材 medium 模型 20.3 s，于是 10 s 后回 `202 + job_id`，job 在后台继续跑、`/v1/job/{id}` 轮询到 done（不重跑）。取消沿用 `DELETE /v1/job/{id}`，分析 job 多一个 `_flag["stop"]`，worker 自己尽早退。
+
+**4. 顺带三处收口**
+
+- `HTTP_OF` 补 `rate_limited: 429`；`_send` 对非文本响应（`image/png`）不再拼 `charset=utf-8`。
+- 素材路径白名单：`src` 必须在工程目录或 `api_extra_roots` 内，否则 `422 unsupported`；不存在给 `404`。
+- 新增 `tools\_test_api_v2.py`：41 项全绿（抽音轨缓存复用、四条链真结果、PNG 魔数、429 + `retry_after`、越界/格式/缺参/白名单/令牌各条错误路径、transcript 202 → job → done）。
+
 ### v0.8.39 · AI 接口阶段 1：无界面 ops + 出片（2026-12-15）
 
 按 `docs\AI接口契约草案.md` 第 11 节的阶段 1 落地。**先落 OTIO 往返用例，再开写权限** ——

@@ -65,6 +65,7 @@ tools/_*.txt
 !tools/_test_capsule_radius.py
 !tools/_test_otio_roundtrip.py
 !tools/_test_api_v1.py
+!tools/_test_api_v2.py
 !tools/_pigsites/sitecustomize.py
 
 # ---------- 个人环境 ----------

@@ -266,7 +266,8 @@ def _dedup_join(segs: list[dict]) -> list[dict]:
 
 def transcribe(wav: Path, model: str | None = None, language: str | None = LANGUAGE,
                report=None, flag=None, cached=True,
-               chunk_after: float | None = None) -> dict:
+               chunk_after: float | None = None,
+               device: str | None = None) -> dict:
     """faster-whisper 转写：返回 {segments, language, duration, cached, mode, chunks}
 
     超过 `CHUNK_AFTER` 秒的音轨自动分块（每块约 60 s，切点取静音）：
@@ -294,7 +295,7 @@ def transcribe(wav: Path, model: str | None = None, language: str | None = LANGU
                     return data
             except Exception:
                 pass
-    m = _load(model)
+    m = _load(model, device)
     audio = read_16k(wav)
     if report:
         report(12, "加载模型…")

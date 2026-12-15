@@ -33,6 +33,9 @@ from .schema import API_VERSION, ApiError, clip_full, state_summary
 MAX_BODY = 4 * 1024 * 1024        # 4 MB
 BAK_KEEP = 5
 JOB_KEEP = 50
+FRAME_MIN_GAP = 1.0               # 抽帧限流：1 次/秒（契约第 5 节）
+FRAME_W_MIN, FRAME_W_MAX = 64, 3840
+ANALYSIS_WAIT = 10.0              # 短分析先等 10s，超了转 job（契约第 5 节）
 
 
 # ---------------------------------------------------------------- 令牌
@@ -116,6 +119,11 @@ class ApiServer:
         self._job_seq = 0
         self._job_lock = threading.Lock()
         self._render_busy = threading.Lock()
+        # 抽帧：单锁 + 1 次/秒（ffmpeg 一次一帧，别让它把机器打满）
+        self._frame_lock = threading.Lock()
+        self._last_frame_at = 0.0
+        self.frames_dir = self.root / "runtime" / "cache" / "api_frames"
+        self.analysis_dir = self.root / "runtime" / "cache" / "api_analysis"
 
     # -------------------------------------------------- 工程读写
     def save(self) -> None:
@@ -186,6 +194,10 @@ class ApiServer:
                 rows.append({"path": src, "name": m.name, "kind": m.kind,
                              "dur": int(m.dur), "exists": bool(src and Path(src).exists())})
             return 200, {"ok": True, "items": rows, "count": len(rows)}, "application/json"
+        if path == "/v1/frame" and method == "GET":
+            return self._frame(query)
+        if path == "/v1/analysis" and method == "GET":
+            return self._analysis(query)
         if path.startswith("/v1/job/"):
             jid = path.rsplit("/", 1)[-1]
             if method == "GET":
@@ -197,6 +209,9 @@ class ApiServer:
                 if j["status"] in ("queued", "running"):
                     j["status"] = "cancelled"
                     j["ended_at"] = time.time()
+                    fl = j.get("_flag")
+                    if fl is not None:          # 分析任务：让 worker 自己尽早退出
+                        fl["stop"] = True
                     exp = j.get("_exporter")
                     if exp is not None:
                         try:
@@ -370,6 +385,169 @@ class ApiServer:
             self._render_busy.release()
 
 
+# -------------------------------------------------- 抽帧 / 分析（阶段 2）
+    @staticmethod
+    def _num(query: dict, key: str, default: float, lo: float, hi: float) -> float:
+        raw = query.get(key)
+        if raw in (None, ""):
+            return float(default)
+        try:
+            v = float(raw)
+        except (TypeError, ValueError):
+            raise ApiError("bad_request", f"{key} 要是数字：{raw}", {"field": key}) from None
+        if v < lo or v > hi:
+            raise ApiError("out_of_range", f"{key} 越界：{v}（{lo}~{hi}）",
+                           {"field": key, "value": v}) from None
+        return v
+
+    def _inside_roots(self, p: Path) -> bool:
+        """读路径白名单：工程目录 + api_extra_roots（和分析素材同一套规矩）。"""
+        try:
+            rp = Path(p).resolve()
+        except OSError:
+            return False
+        for r in [self.root] + [Path(x) for x in self.extra_roots]:
+            try:
+                rp.relative_to(Path(r).resolve())
+                return True
+            except (ValueError, OSError):
+                continue
+        return False
+
+    def _frame(self, query: dict):
+        """GET /v1/frame?t=|frame=&w=&meta=1 —— 抽一帧给 AI 看构图。
+
+        限流 1 次/秒：ffmpeg 抽帧是整条滤镜链跑一遍，连着打会把机器占满。
+        """
+        from ..engine.compositor import Compositor
+
+        fps = max(1, int(getattr(self.project, "fps", 25) or 25))
+        raw_f, raw_t = query.get("frame"), query.get("t")
+        if raw_f not in (None, ""):
+            frame = int(self._num(query, "frame", 0, 0, 10 ** 7))
+        elif raw_t not in (None, ""):
+            t = self._num(query, "t", 0.0, 0.0, 10 ** 6)
+            frame = int(round(t * fps))
+        else:
+            raise ApiError("bad_request", "要给 t（秒）或 frame（帧号）", {"field": "t"})
+        dur = int(getattr(self.project, "duration", 0) or 0)
+        if dur and frame >= dur:
+            raise ApiError("out_of_range", f"帧号超出工程长度：{frame} ≥ {dur}（{dur / fps:.2f}s）",
+                           {"field": "frame", "value": frame, "limit": dur})
+        fmt = (query.get("format") or "png").lower()
+        if fmt not in ("png",):
+            raise ApiError("unsupported", f"只出 png：{fmt}", {"field": "format", "allowed": ["png"]})
+        w = int(self._num(query, "w", 960, FRAME_W_MIN, FRAME_W_MAX)) // 2 * 2
+        cw = int(getattr(self.project, "canvas_w", 1920) or 1920)
+        ch = int(getattr(self.project, "canvas_h", 1080) or 1080)
+        h = max(2, int(round(w * ch / max(1, cw))) // 2 * 2)
+        out = self.frames_dir / f"f{frame:06d}_{w}.png"
+        self.frames_dir.mkdir(parents=True, exist_ok=True)
+
+        with self._frame_lock:
+            gap = time.time() - self._last_frame_at
+            if gap < FRAME_MIN_GAP:
+                raise ApiError("rate_limited",
+                               f"抽帧限流 {FRAME_MIN_GAP:.0f} 次/秒，还差 {FRAME_MIN_GAP - gap:.2f}s",
+                               {"field": "t", "retry_after": round(FRAME_MIN_GAP - gap, 2)})
+            try:
+                comp = Compositor(self.root)
+                ok = comp.render_still_sync(self.project, frame, out,
+                                            canvas=(w, h), proxy=True, timeout=20)
+            except Exception as e:      # noqa: BLE001
+                raise ApiError("internal", f"抽帧失败：{e}",
+                               {"field": "frame", "value": frame}) from None
+            if ok:
+                self._last_frame_at = time.time()
+        if not ok or not out.exists() or out.stat().st_size <= 1024:
+            raise ApiError("render_failed", f"这一帧没渲出来：{frame}",
+                           {"field": "frame", "value": frame})
+        if query.get("meta") in ("1", "true"):
+            return 200, {"ok": True, "frame": frame, "t": round(frame / fps, 3),
+                         "path": str(out), "w": w, "h": h,
+                         "bytes": out.stat().st_size, "fps": fps}, "application/json"
+        return 200, out.read_bytes(), "image/png"
+
+    def _analysis(self, query: dict):
+        """GET /v1/analysis?kind=&src= —— 短任务先等 10s，超了转 job。"""
+        from .analysis import KINDS, NEED_SRC, run as run_analysis
+
+        kind = str(query.get("kind") or "").strip()
+        if kind not in KINDS:
+            raise ApiError("unsupported", f"不认识的分析类型：{kind or '(空)'}",
+                           {"field": "kind", "allowed": list(KINDS)})
+        fps = int(self._num(query, "fps", getattr(self.project, "fps", 25), 1, 240))
+        src = None
+        if kind in NEED_SRC:
+            src = str(query.get("src") or "").strip()
+            if not src:
+                raise ApiError("bad_request", f"{kind} 要给 src（素材路径）", {"field": "src"})
+            p = Path(src)
+            if not p.is_absolute():
+                p = self.root / p
+            if not p.exists():
+                raise ApiError("not_found", f"素材不存在：{p}", {"field": "src", "value": str(p)})
+            if not self._inside_roots(p):
+                raise ApiError("unsupported",
+                               f"素材不在白名单里：{p}（工程目录或 api_extra_roots）",
+                               {"field": "src", "value": str(p)})
+            src = str(p)
+        params = {
+            "threshold": self._num(query, "threshold", 0.3, 0.0, 1.0),
+            "noise_db": self._num(query, "noise_db", -32.0, -90.0, 0.0),
+            "min_s": self._num(query, "min_s", 0.35, 0.05, 10.0),
+            "sens": int(self._num(query, "sens", 5, 1, 10)),
+            "min_gap": self._num(query, "min_gap", 0.4, 0.05, 2.0),
+            "model": (query.get("model") or None),
+            "language": (query.get("language") or None),
+            # 默认 CPU：本机常同时跑生成式任务，别抢显卡（显式给 allow_gpu=1 才上 CUDA）
+            "device": "cuda" if str(query.get("allow_gpu") or "0") in ("1", "true") else "cpu",
+        }
+        flag = {"stop": False}
+        job = self.new_job(f"analysis:{kind}")
+        job["result"] = None
+        job["params"] = {"kind": kind, "src": src, "fps": fps}
+
+        def worker():
+            job.update(status="running", started_at=time.time())
+            try:
+                res = run_analysis(kind, project=self.project, fps=fps, src=src,
+                                   params=params, report=lambda pct, msg="": job.update(
+                                       progress=round(max(0.0, min(1.0, pct / 100.0)), 3),
+                                       log_tail=str(msg)[-2000:]),
+                                   flag=flag, work=self.analysis_dir)
+                if flag.get("stop"):
+                    job.update(status="cancelled", ended_at=time.time())
+                    return
+                job.update(status="done", progress=1.0, result=res)
+            except Exception as e:      # noqa: BLE001
+                name = type(e).__name__
+                if name == "Cancelled":
+                    job.update(status="cancelled")
+                else:
+                    job.update(status="failed",
+                               log_tail=f"{name}: {e}\n{traceback.format_exc()[-1200:]}")
+            finally:
+                job["ended_at"] = time.time()
+                job.pop("_flag", None)
+
+        job["_flag"] = flag
+        threading.Thread(target=worker, daemon=True).start()
+        # 短素材的 silence / beats / scenes 通常 1~3 秒：等一会儿直接给结果，省一轮轮询
+        deadline = time.time() + ANALYSIS_WAIT
+        while time.time() < deadline and job["status"] in ("queued", "running"):
+            time.sleep(0.05)
+        if job["status"] == "done":
+            out = {"ok": True, "kind": kind, "result": job["result"],
+                   "elapsed_s": round((job.get("ended_at") or time.time()) - job["started_at"], 2)}
+            return 200, out, "application/json"
+        if job["status"] == "failed":
+            raise ApiError("internal", f"分析失败：{job.get('log_tail', '')[-400:]}",
+                           {"field": "kind", "value": kind})
+        return 202, {"ok": True, "job_id": job["id"], "kind": kind,
+                     "status": job["status"]}, "application/json"
+
+
 # ---------------------------------------------------------------- HTTP 外壳
 def _make_handler(server: ApiServer):
     class Handler(BaseHTTPRequestHandler):
@@ -392,7 +570,8 @@ def _make_handler(server: ApiServer):
             else:
                 body = payload
             self.send_response(code)
-            self.send_header("Content-Type", f"{ctype}; charset=utf-8")
+            text = (ctype == "application/json" or ctype.startswith("text/"))
+            self.send_header("Content-Type", f"{ctype}; charset=utf-8" if text else ctype)
             self.send_header("Content-Length", str(len(body)))
             if rid:
                 self.send_header("X-Request-Id", rid)

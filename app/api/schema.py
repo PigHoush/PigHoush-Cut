@@ -27,6 +27,7 @@ HTTP_OF = {
     "validation_failed": 422,
     "out_of_range": 422,
     "unsupported": 422,
+    "rate_limited": 429,
     "render_failed": 500,
     "timeout": 504,
     "internal": 500,
