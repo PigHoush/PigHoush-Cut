@@ -16,7 +16,7 @@ from pathlib import Path
 from ..io import probe
 from ..model.project import Clip, Project, Track
 from .schema import (ApiError, _BOOL, _DICT, _ENUM, _INT_FIELDS, _NUM, _STR,
-                     FX_CODES, clip_full, fx_code, state_summary)
+                     FX_CODES, clip_full, fx_code, project_rev, state_summary)
 
 MAX_OPS = 200           # 一批最多 200 条：再多就该分几次，回包也看得清
 
@@ -550,6 +550,63 @@ def _commit(project: Project, fresh: Project) -> None:
         setattr(project, f.name, getattr(fresh, f.name))
 
 
+# ---------------------------------------------------------------- 改动明细
+# 只比"能看见"的字段：位置、时长、所在轨、素材、名字（= 字幕文字）、速度、静音、
+# 特效数、文字样式。关键帧 / 调色这些深字段不进 diff —— 它们是 set_param 的产物，
+# 原 op 本身就写清了改了什么，diff 里再铺一遍只会把回包撑大。
+_DIFF_FIELDS = ("tag", "start", "dur", "src_in", "name", "src",
+                "speed", "muted", "fx", "text")
+_DIFF_CAP = 200          # 单类清单最多列这么多条，剩下的只给数量
+
+
+def _clip_table(project: Project) -> dict:
+    out = {}
+    for t in project.tracks:
+        for c in t.clips:
+            out[int(c.id)] = {
+                "tag": t.tag, "kind": t.kind,
+                "start": int(c.start), "dur": int(c.dur),
+                "src_in": int(c.src_in), "name": c.name,
+                "src": str(c.src or ""), "speed": round(float(c.speed), 4),
+                "muted": bool(c.muted), "fx": str(c.fx or ""),
+                "text": dict(c.text or {}),
+            }
+    return out
+
+
+def diff_clips(before: Project, after: Project) -> dict:
+    """两个工程按片段 id 对比，回"这批 ops 到底动了什么"。
+
+    干跑时客户端拿它自检：新增了谁、删了谁、哪个片段的哪个字段从多少变成多少。
+    没有这个，AI 只能看到 `applied: 7`，等于蒙着眼写盘。
+    """
+    b, a = _clip_table(before), _clip_table(after)
+
+    def brief(k: int, v: dict) -> dict:
+        return {"id": k, "name": v["name"], "track": v["tag"],
+                "start": v["start"], "dur": v["dur"]}
+
+    added = [brief(k, v) for k, v in sorted(a.items()) if k not in b]
+    removed = [brief(k, v) for k, v in sorted(b.items()) if k not in a]
+    changed = []
+    for k, v in sorted(a.items()):
+        old = b.get(k)
+        if old is None:
+            continue
+        fields = {f: [old[f], v[f]] for f in _DIFF_FIELDS if old[f] != v[f]}
+        if fields:
+            changed.append({"id": k, "name": v["name"], "fields": fields})
+
+    total = {"added": len(added), "removed": len(removed), "changed": len(changed)}
+    return {
+        "added": added[:_DIFF_CAP],
+        "removed": removed[:_DIFF_CAP],
+        "changed": changed[:_DIFF_CAP],
+        "counts": total,
+        "truncated": any(n > _DIFF_CAP for n in total.values()),
+    }
+
+
 def apply_ops(project: Project, ops, *, dry_run: bool = False,
               root=None, extra_roots=None, path: str = "",
               max_ops: int = MAX_OPS) -> dict:
@@ -566,6 +623,7 @@ def apply_ops(project: Project, ops, *, dry_run: bool = False,
     root_p = Path(root) if root else Path.cwd()
     roots = [root_p] + [Path(p) for p in (extra_roots or [])]
     before_dur = int(project.duration)
+    rev_before = project_rev(project)
 
     fresh = copy.deepcopy(project)
     ctx = {"root": root_p, "roots": roots, "created": [], "warnings": [],
@@ -587,6 +645,8 @@ def apply_ops(project: Project, ops, *, dry_run: bool = False,
             e.detail.setdefault("op", name)
             raise
 
+    changes = diff_clips(project, fresh)      # 必须在 _commit 之前比，盖回去就没"前"了
+    rev_after = project_rev(fresh)
     if not dry_run:
         _commit(project, fresh)
 
@@ -596,6 +656,11 @@ def apply_ops(project: Project, ops, *, dry_run: bool = False,
         "applied": len(ops),
         "dry_run": bool(dry_run),
         "committed": not dry_run,
+        # 干跑回的是"现在这份"的指纹（可直接当 if_rev 用）；真写回的是写后的指纹。
+        # 下一版指纹单列在 rev_after，客户端要串下一批就用它。
+        "rev": rev_before if dry_run else rev_after,
+        "rev_after": rev_after,
+        "changes": changes,
         "clips_created": ctx["created"],
         "warnings": ctx["warnings"],
         "duration": {"before": before_dur, "after": int(fresh.duration)},

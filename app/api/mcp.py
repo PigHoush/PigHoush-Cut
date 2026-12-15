@@ -27,8 +27,44 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 API_INFO = ROOT / "runtime" / "cache" / "api.json"
 PROTOCOL = "2024-11-05"
-SERVER_INFO = {"name": "pighoush-cut", "version": "1.0"}
+SERVER_INFO = {"name": "pighoush-cut", "version": "1.1"}
 MAX_TEXT = 60_000          # 单次回给模型的文本上限（转写全文可能很长）
+
+# MCP `initialize` 里下发给模型的说明书（v0.8.44）。以前这些规矩只写在文档里，
+# 模型看不到，只能一头撞 422 才知道"删轨不让""抽帧限流"。现在接上就先读这段。
+INSTRUCTIONS = """\
+你是 PigHoush Cut（本地视频剪辑器）的操作代理。工程结构是「工程 → 轨道 → 片段」。
+
+【单位】一切时间都是**帧**。ops 里只写整数帧（`start`/`dur`/`frame`），
+秒只在 tool 参数（`t`）里出现，服务端按工程 fps 换算；工程 25fps 时 1 秒 = 25 帧。
+
+【轨道】默认 5 条，`track` 字段填 **kind**，不是标签：
+video（V1）/ overlay（V2）/ caption（T1）/ voice（A1）/ bgm（A2）。
+
+【推荐流程】
+1. `pigcut_version` 确认连得上，顺便看 `features` 里有没有 `if_rev`。
+2. `pigcut_state` 看结构，**记下 `rev`**（工程指纹，10 位十六进制）。
+3. 需要看画面就 `pigcut_frame`；需要文案/静音点就 `pigcut_analysis`。
+4. `pigcut_ops` 先 `dry_run=true` 跑一遍，检查回包里的 `changes`
+   （added / removed / changed 逐片段列出，`changed` 带字段前后值）和
+   `duration.before → after`，确认这就是你要的效果。
+5. 真写时带 `if_rev=<上一步的 rev>`：工程在你看过之后被别人改过，会回 409 `stale`
+   —— 那就重读 `pigcut_state` 重算，不要硬写。
+6. `pigcut_render` 出片 → `pigcut_job` 轮询（`progress` 0~1）到 `done` 拿 `out_path`。
+
+【硬规矩（违反会直接报错，别试）】
+- 一批 ops 是事务：任何一条不合法 → 整批拒绝，工程一个字节都不动。
+- 一批最多 200 条；再多分几批。
+- 不能删轨（只能删片段）。
+- 导出只能写 `runtime\\exports` 或白名单目录。
+- `pigcut_frame` 限流 1 次/秒，别连发。
+- 分析默认走 CPU（`allow_gpu=false`）；用户正在跑片时不要开 GPU。
+- 路径只能引用工程目录、素材库、或白名单里的文件。
+
+【一条命令出片】素材还没进工程、只想"给素材直接出成片"，用 `pigcut_pipeline`：
+它自己起独立进程跑「导入 → 转写 → 按静音/场景切 → 字幕入轨 → 出片」，
+不碰当前工程，回报告带新工程路径和成片路径。
+"""
 
 
 # ---------------------------------------------------------------- 传输
@@ -102,8 +138,10 @@ S_TIME = {"type": "number", "description": "秒（与 frame 二选一）"}
 S_FRAME = {"type": "integer", "description": "帧号（与 t 二选一）；工程 25fps 时 t=1 ↔ frame=25"}
 
 TOOLS = [
-    _t("pigcut_version", "看接口版本、引擎版本、工程路径与 fps。任何操作前先调一次确认连得上。", {}),
-    _t("pigcut_state", "读工程结构（轨道 + 片段摘要）。默认摘要，full=true 给全字段，大工程用 limit/cursor 分页。",
+    _t("pigcut_version", "看接口版本、引擎版本、工程路径与 fps、支持的能力（features）。"
+                         "任何操作前先调一次确认连得上。", {}),
+    _t("pigcut_state", "读工程结构（轨道 + 片段摘要），顶层 rev 是工程指纹（写 ops 时当 if_rev 用）。"
+                       "默认摘要，full=true 给全字段，大工程用 limit/cursor 分页。",
        {"full": {"type": "boolean", "description": "全字段（含 kf / fx_stack / 调色）"},
         "limit": {"type": "integer", "description": "最多返回几个片段"},
         "cursor": {"type": "integer", "description": "从第几个片段起（与 limit 配合翻页）"}}),
@@ -125,10 +163,14 @@ TOOLS = [
         "model": {"type": "string", "description": "whisper 模型名，默认沿用工程配置"}},
        ("kind",)),
     _t("pigcut_ops", "改工程（唯一写入口）。一批 ops 要么全成要么整批拒绝、工程零改动。"
-                     "先用 dry_run=true 看「打算怎么改」，确认后再真写。",
+                     "先用 dry_run=true 看「打算怎么改」+ changes（动了哪几个片段），"
+                     "确认后带 if_rev 真写。",
        {"ops": {"type": "array", "description": "op 数组，最多 200 条",
                 "items": {"type": "object"}},
         "dry_run": {"type": "boolean", "description": "只算不落盘（推荐先来一遍）"},
+        "if_rev": {"type": "string", "description":
+                   "可选乐观锁：填 pigcut_state 拿到的 rev。工程已被改过则回 stale 409，"
+                   "此时重读 state 重算，不要硬写"},
         "request_id": {"type": "string", "description": "幂等键，重发同一 id 不会重复应用"},
         "save": {"type": "boolean", "description": "真写后是否立刻存盘（默认 true，落 .bak）"}},
        ("ops",)),
@@ -287,6 +329,8 @@ def call_tool(client: Client, name: str, args: dict) -> dict:
                     "request_id": args.get("request_id") or f"mcp-{int(time.time() * 1000)}"}
             if "save" in args:
                 body["save"] = bool(args["save"])
+            if args.get("if_rev"):
+                body["if_rev"] = str(args["if_rev"])
             code, r = client.request("POST", "/v1/ops", body)
             return text(r) if code == 200 else err(f"改工程失败 {code}：{r}")
 
@@ -334,7 +378,8 @@ def handle(client: Client, msg: dict) -> dict | None:
     if method == "initialize":
         return ok({"protocolVersion": PROTOCOL,
                    "capabilities": {"tools": {"listChanged": False}},
-                   "serverInfo": SERVER_INFO})
+                   "serverInfo": SERVER_INFO,
+                   "instructions": INSTRUCTIONS})
     if method == "ping":
         return ok({})
     if method == "tools/list":

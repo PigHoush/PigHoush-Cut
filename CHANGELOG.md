@@ -2,6 +2,55 @@
 
 按版本倒序。每条都带实测数字，不做「已优化」这类空话。
 
+### v0.8.44 · Agent 接入三件：工程指纹 rev / 干跑改动明细 / MCP 说明书（2026-12-15）
+
+阶段 3 收尾后 agent 已经能改了，但它是"蒙眼改"：改之前看不到会动哪几段、改的时候
+不知道会不会盖掉用户刚拖的一下、连上之后不知道这个工具的规矩（单位、上限、白名单）。
+这一版补的就是让 agent 敢放手的三件。
+
+**1. 工程指纹 `rev`**
+
+`schema.project_rev()`：对「内容投影」取 blake2s 前 10 位十六进制。投影含轨道顺序与
+`hidden/muted/locked`、每片段 `dataclasses.asdict()` 全字段、`fps`/画布/入出点/主音量/
+`seq_index`、以及每个序列的轨道内容；不含 path、不含时间戳。
+
+- `GET /v1/state` 顶层多一个 `rev`
+- `POST /v1/ops` 接受 `if_rev`：在同一把写锁里与当前指纹比对，不一致回 **409 `stale`**
+  （`HTTP_OF` 新增 `stale: 409`，detail 带 `if_rev` 与当前 `rev`），工程零改动
+- 不传 `if_rev` 仍可写（向后兼容）
+
+为什么不干脆用自增计数器：GUI 里用户手也在改，计数器得在每条编辑路径上手动 +1，漏一处
+就静默失效；算指纹是"读的人自己算"，不会漏。实测同一个工程连算两次结果一致。
+
+**2. 干跑改动明细 `changes`**
+
+`ops.diff_clips(before, after)` 按片段 id 对比，回 `added / removed / changed`，
+`changed` 里带字段前后值（`{"start": [400, 450]}`）。只比 10 个"看得见"的字段
+（`tag/start/dur/src_in/name/src/speed/muted/fx/text`）——关键帧、调色这些深字段不进 diff，
+原 op 已经写清改了什么，再铺一遍只会把回包撑大。单类最多 200 条，另给 `truncated`。
+
+改动放在 `_commit` 之前算（盖回去就没"前"了）。以前干跑只回 `applied: 7`，等于蒙眼写盘。
+
+**3. 回包口径踩到自己**：首版干跑回的 `rev` 是"改完之后"的指纹，agent 拿它当 `if_rev`
+会立刻被自己撞 409。用例抓出来后改口径——干跑 `rev` = 当前指纹（可直接当 `if_rev`），
+未来指纹单列 `rev_after`。
+
+**4. MCP 说明书**
+
+`initialize` 现在下发 `instructions`（`mcp.py` `INSTRUCTIONS`）：单位是帧、`track` 填
+kind、推荐流程（`version` → `state` 记 rev → `frame`/`analysis` → `ops` dry_run 看
+`changes` → `ops` 带 `if_rev` → `render` → `job` 轮询）与六条硬规矩（事务语义 / 一批
+200 条 / 禁删轨 / 导出白名单 / 抽帧 1 次/秒 / 分析默认 CPU）。`SERVER_INFO.version`
+1.0 → 1.1，`pigcut_ops` 声明并透传 `if_rev`，`state`/`version` 描述同步。
+
+**验证**：新增 `tools\_test_api_agent.py` 47 项全绿（rev 稳定性与敏感性、干跑与真写
+`changes` 一致、旧 rev → 409 且片段数与指纹都没变、干跑不落盘、MCP 说明书关键词、
+MCP 端到端 stale）。旧用例复跑：`_test_api_v1` / `_test_api_v2` / `_test_api_live` 全
+exit=0，`_test_mcp` 35/35。
+
+**踩到的坑**：`add_text` 与 `split` 的位置字段是 `at`，不是我以为的 `start`/`frame`
+（用例首跑直接被 422 拦），已在 `instructions` 和用例里对齐字段名。
+
 ### v0.8.43 · GUI 内挂接口服务 + AI 批量撤销（2026-12-15）
 
 阶段 3 第三块。前两块（MCP 壳、全自动流水线）都是「无界面」在跑，这一块把服务挂进 GUI：

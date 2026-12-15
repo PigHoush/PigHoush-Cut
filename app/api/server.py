@@ -29,7 +29,11 @@ from .. import config
 from ..engine.compositor import ENGINE_TAG
 from ..io import otio
 from .ops import apply_ops
-from .schema import API_VERSION, ApiError, clip_full, state_summary
+from .schema import API_VERSION, ApiError, clip_full, project_rev, state_summary
+
+# 能力清单（`/v1/version` 里回）：客户端据此判"这个版本能不能用 if_rev / 看 changes"，
+# 不用靠文档猜。只增不删。
+FEATURES = ("rev", "ops_diff", "if_rev")
 
 MAX_BODY = 4 * 1024 * 1024        # 4 MB
 BAK_KEEP = 5
@@ -164,6 +168,12 @@ class ApiServer:
         with self._write_lock:
             return copy.deepcopy(self.project)
 
+    def _rev(self) -> str:
+        """当前工程指纹。内挂模式下必须回 GUI 线程算 —— 用户正在改那棵树。"""
+        if self.live is not None:
+            return self.live.run(lambda: project_rev(self.project))
+        return project_rev(self.project)
+
     # -------------------------------------------------- 工程读写
     def save(self) -> None:
         """先备份再落盘（备份失败就不写，宁可报错也不覆盖唯一的那份工程）。
@@ -216,7 +226,7 @@ class ApiServer:
         # 版本不需要令牌：客户端先探活再决定要不要带
         if path == "/v1/version" and method == "GET":
             return 200, {"ok": True, "engine": ENGINE_TAG, "api": API_VERSION,
-                         "fps_default": 25}, "application/json"
+                         "fps_default": 25, "features": list(FEATURES)}, "application/json"
         if not self._token_ok(headers):
             raise ApiError("bad_token", "令牌缺失或不匹配（请求头 X-PigCut-Token）")
         if path == "/v1/state" and method == "GET":
@@ -300,9 +310,20 @@ class ApiServer:
         if not dry and not getattr(self, "allow_write", True):
             raise ApiError("forbidden",
                            "接口这次是只读的：GUI 面板里「允许 AI 修改工程」没勾上", {})
+        want_rev = str(data.get("if_rev") or "").strip()
         if not self._write_lock.acquire(blocking=False):
             raise ApiError("busy", "另一批 ops 正在写工程，稍后重试", {})
         try:
+            if want_rev:
+                # 乐观锁：客户端基于 rev=X 算的计划，只能落到还是 X 的工程上。
+                # 检查和写入在同一把锁里，中间不会插进别人的改动。
+                cur = self._rev()
+                if cur != want_rev:
+                    raise ApiError(
+                        "stale",
+                        f"工程已经被改过（你算计划时是 {want_rev}，现在是 {cur}）："
+                        f"重读 /v1/state 再算一遍，别在旧结构上写",
+                        {"if_rev": want_rev, "rev": cur})
             if self.live is not None:
                 # 内挂：整批放到 GUI 线程跑，跑完压一条可撤销的整工程快照
                 res = self.live.apply(data.get("ops"), dry_run=dry,

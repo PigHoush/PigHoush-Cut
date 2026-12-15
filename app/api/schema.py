@@ -8,6 +8,8 @@
 from __future__ import annotations
 
 import dataclasses
+import hashlib
+import json
 from pathlib import Path
 from typing import Any
 
@@ -25,6 +27,7 @@ HTTP_OF = {
     "bad_request": 400,
     "not_found": 404,
     "busy": 409,
+    "stale": 409,            # v0.8.44：if_rev 与当前工程不一致，让客户端重读再算
     "validation_failed": 422,
     "out_of_range": 422,
     "unsupported": 422,
@@ -163,6 +166,43 @@ def track_brief(track: Track, clips: list[dict]) -> dict:
             "locked": bool(track.locked), "clips": clips}
 
 
+def project_rev(project: Project) -> str:
+    """工程指纹（10 位十六进制）：内容变一个字段就变，与 path / 文件名无关。
+
+    为什么不用自增计数器：GUI 里用户手也在改，计数器得在每条编辑路径上手动加一，
+    漏一处就静默失效；算指纹是"读的人自己算"，不会漏。
+
+    纳入指纹的只有"能影响画面/时间轴"的东西：轨道顺序与开关、每个片段的全部字段
+    （`asdict` 递归，将来加字段自动进来）、工程级 fps / 画布 / 入出点 / 主音量 /
+    当前序列。序列列表里非激活序列的内容也算 —— 切序列不换指纹但换内容会出问题，
+    宁可让它"多算一次"。
+    """
+    def seq_pack(seq_list) -> list:
+        return [{"name": getattr(s, "name", ""),
+                 "tracks": [{"tag": t.tag, "kind": t.kind,
+                             "hidden": bool(t.hidden), "muted": bool(t.muted),
+                             "locked": bool(t.locked),
+                             "clips": [dataclasses.asdict(c) for c in t.clips]}
+                            for t in (getattr(s, "tracks", []) or [])]}
+                for s in (seq_list or [])]
+
+    blob = {
+        "fps": int(project.fps),
+        "canvas": list(project.canvas()),
+        "mark": [int(project.mark_in or 0), int(project.mark_out or 0)],
+        "master": round(float(project.master_db or 0.0), 3),
+        "seq_index": int(project.seq_index or 0),
+        "tracks": [{"tag": t.tag, "kind": t.kind, "name": t.name,
+                    "hidden": bool(t.hidden), "muted": bool(t.muted),
+                    "locked": bool(t.locked),
+                    "clips": [dataclasses.asdict(c) for c in t.clips]}
+                   for t in project.tracks],
+        "sequences": seq_pack(project.sequences),
+    }
+    raw = json.dumps(_jsonable(blob), sort_keys=True, ensure_ascii=False, default=str)
+    return hashlib.blake2s(raw.encode("utf-8"), digest_size=5).hexdigest()
+
+
 def state_summary(project: Project, path: str = "", full: bool = False,
                   limit: int = 0, cursor: int = 0) -> dict:
     """`/v1/state` 的返回：默认摘要，`full=1` 才带全字段，可 `limit/cursor` 分页。
@@ -189,6 +229,7 @@ def state_summary(project: Project, path: str = "", full: bool = False,
     seqs = [s.name for s in (project.sequences or [])]
     return {
         "ok": True,
+        "rev": project_rev(project),
         "project": {
             "name": project.name,
             "path": str(path or ""),
