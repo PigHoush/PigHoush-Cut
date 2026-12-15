@@ -67,6 +67,15 @@ class ApiBridge(QObject):
     def apply(self, ops, dry_run=False, root=None, extra_roots=None, path=""):
         return self.run(lambda: self._apply(ops, dry_run, root, extra_roots, path))
 
+    def restore(self, snap):
+        """v0.8.45：`/v1/undo` 用 —— 把工程盖回某个批次"改之前"的样子。
+
+        必须回 GUI 线程做（`restore_from_snapshot` 会就地替换轨道列表，用户
+        手上的时间轴正拿着那些引用），盖完压一条 `RestoreProject` 让 Ctrl+Z
+        还能反悔这次撤销。
+        """
+        return self.run(lambda: self._restore(snap))
+
     # ---- 线程调度
     def run(self, fn):
         app = QCoreApplication.instance()
@@ -120,6 +129,32 @@ class ApiBridge(QObject):
             pass
         res["undo"] = pushed
         return res
+
+    def _restore(self, snap):
+        from ..model.commands import RestoreProject, restore_from_snapshot, snap_project
+
+        proj = self.win.project
+        before = snap_project(proj)
+        restore_from_snapshot(proj, snap)
+        after = snap_project(proj)
+        pushed = False
+        try:
+            self.win.view.undo_stack.push(
+                RestoreProject(label="AI 撤销某批", project=proj,
+                               before=before, after=after), execute=False)
+            pushed = True
+        except Exception:                      # noqa: BLE001
+            pass
+        try:
+            self.win._mark_dirty(True)
+            self.win.view.refresh()
+            self.win._refresh_inspector()
+            self.win._reload_timeline_after_edit()
+            self.win._on_status("AI 撤销了一批改动 · Ctrl+Z 可反悔" if pushed
+                                else "AI 撤销了一批改动")
+        except Exception:                      # noqa: BLE001
+            pass
+        return {"undo": pushed}
 
 
 # ---------------------------------------------------------------- 服务控制
@@ -281,6 +316,12 @@ class ApiPanel(QDialog):
             f"python -m app.api.mcp --port {port}\n\n"
             f"# HTTP\n"
             f'curl -H "X-PigCut-Token: {tok}" http://127.0.0.1:{port}/v1/state?limit=20\n\n'
+            f"# 改过的批次 / 按批退回\n"
+            f'curl -H "X-PigCut-Token: {tok}" http://127.0.0.1:{port}/v1/history\n'
+            f'curl -X POST -H "X-PigCut-Token: {tok}" -H "Content-Type: application/json" '
+            f'-d \'{{"batch_id":"b1"}}\' http://127.0.0.1:{port}/v1/undo\n\n'
+            f"# 出片进度（SSE，边跑边推）\n"
+            f'curl -N -H "X-PigCut-Token: {tok}" http://127.0.0.1:{port}/v1/job/j1/events\n\n'
             f"# 全自动流水线（不改当前工程，另起工程出片）\n"
             f'python -m app.main --pipeline plan.json\n\n'
             f"# 服务信息\n"

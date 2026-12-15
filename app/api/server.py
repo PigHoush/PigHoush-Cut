@@ -31,9 +31,13 @@ from ..io import otio
 from .ops import apply_ops
 from .schema import API_VERSION, ApiError, clip_full, project_rev, state_summary
 
+MAX_BATCHES = 30          # 批次账本留多少条（每条一份整工程快照，别无限长）
+SSE_GAP = 0.3             # SSE 推间隔（秒）：够密到进度条平滑，又不刷空包
+SSE_MAX_S = 1800.0        # 单条进度流最长挂多久，超时就发 end 让客户端重连
+
 # 能力清单（`/v1/version` 里回）：客户端据此判"这个版本能不能用 if_rev / 看 changes"，
 # 不用靠文档猜。只增不删。
-FEATURES = ("rev", "ops_diff", "if_rev")
+FEATURES = ("rev", "ops_diff", "if_rev", "batch_undo", "sse")
 
 MAX_BODY = 4 * 1024 * 1024        # 4 MB
 BAK_KEEP = 5
@@ -128,6 +132,12 @@ class ApiServer:
         self.jobs: dict[str, dict] = {}
         self._job_seq = 0
         self._job_lock = threading.Lock()
+        # v0.8.45：批次账本 —— 每批成功写入记一条，带"改之前"的整工程快照，
+        # 供 /v1/undo 按 batch 回退（多轮之后也能退到第 2 步，不必一路 Ctrl+Z）
+        self.batches: list[dict] = []
+        self._snaps: dict[str, dict] = {}
+        self._batch_seq = 0
+        self._batch_lock = threading.Lock()
         self._render_busy = threading.Lock()
         # v0.8.43：GUI 内挂（app\ui\api_panel.py 把它挂上来），读写对象换成 GUI 里
         # 正在编辑的那份工程；None = 老行为（自己 load 一份工程文件）
@@ -174,6 +184,103 @@ class ApiServer:
             return self.live.run(lambda: project_rev(self.project))
         return project_rev(self.project)
 
+    # -------------------------------------------------- 批次账本（v0.8.45）
+    def _snap_now(self) -> dict:
+        """改之前的整工程快照（`commands.snap_project` 格式，文件/内挂同一套）。"""
+        from ..model.commands import snap_project
+        if self.live is not None:
+            return self.live.run(lambda: snap_project(self.project))
+        return snap_project(self.project)
+
+    def _state_now(self) -> dict:
+        path = self._live_path()
+        if self.live is not None:
+            return self.live.run(lambda: state_summary(self.project, path))
+        return state_summary(self.project, str(self.project_path))
+
+    def _record_batch(self, rev_before: str, res: dict, n_ops: int, snap: dict) -> str:
+        """成功写一批后记账：批次 id + 改前快照，只留最近 MAX_BATCHES 批。"""
+        with self._batch_lock:
+            self._batch_seq += 1
+            bid = f"b{self._batch_seq}"
+            self.batches.append({
+                "batch_id": bid,
+                "at": time.strftime("%Y-%m-%dT%H:%M:%S"),
+                "ops": int(n_ops),
+                "rev_before": rev_before,
+                "rev_after": res.get("rev"),
+                "changes": (res.get("changes") or {}).get("counts"),
+                "duration": res.get("duration"),
+                "saved": bool(res.get("saved", True)),
+            })
+            self._snaps[bid] = snap
+            while len(self.batches) > MAX_BATCHES:
+                old = self.batches.pop(0)
+                self._snaps.pop(old["batch_id"], None)
+            return bid
+
+    def _history(self, query: dict) -> dict:
+        try:
+            limit = int(query.get("limit") or 0)
+        except ValueError:
+            limit = 0
+        rows = list(reversed(self.batches))          # 新的在前
+        if limit > 0:
+            rows = rows[:limit]
+        return {"ok": True, "count": len(self.batches), "items": rows,
+                "undoable": [b["batch_id"] for b in rows],
+                "keep": MAX_BATCHES}
+
+    def _undo(self, body: bytes) -> dict:
+        """按批次回退：把工程盖回那一批"改之前"的样子。
+
+        语义是"从这一批起往下全丢"：撤销第 2 批，第 3、4 批自然也不存在了，
+        所以账本会把被丢的批次一起删掉（`dropped` 里列出来）——
+        留着它们会让 `/v1/history` 说谎，agent 下一次拿着旧 batch_id 来撤就不成立了。
+        """
+        data = self._json(body)
+        bid = str(data.get("batch_id") or "").strip()
+        if not bid:
+            raise ApiError("bad_request", "要给 batch_id（先 GET /v1/history）",
+                           {"field": "batch_id"})
+        if not getattr(self, "allow_write", True):
+            raise ApiError("forbidden",
+                           "接口这次是只读的：GUI 面板里「允许 AI 修改工程」没勾上", {})
+        if not self._write_lock.acquire(blocking=False):
+            raise ApiError("busy", "另一批 ops 正在写工程，稍后重试", {})
+        try:
+            idx = next((i for i, b in enumerate(self.batches)
+                        if b["batch_id"] == bid), None)
+            if idx is None:
+                raise ApiError("not_found",
+                               f"没有这个批次：{bid}（可能已被撤过，或超出最近 "
+                               f"{MAX_BATCHES} 批的账本）",
+                               {"field": "batch_id", "value": bid})
+            snap = self._snaps.get(bid)
+            if not snap:
+                raise ApiError("not_found", f"批次 {bid} 的快照已经不在了",
+                               {"field": "batch_id", "value": bid})
+            pushed = False
+            if self.live is not None:
+                # 内挂：回 GUI 线程盖回去，顺手压一条可撤销记录（Ctrl+Z 可反悔这次撤销）
+                back = self.live.restore(snap) or {}
+                pushed = bool(back.get("undo"))
+            else:
+                from ..model.commands import restore_from_snapshot
+                restore_from_snapshot(self.project, snap)
+                self.save()
+            dropped = [b["batch_id"] for b in self.batches[idx:]]
+            del self.batches[idx:]
+            for d in dropped:
+                self._snaps.pop(d, None)
+            res = {"ok": True, "batch_id": bid, "dropped": dropped,
+                   "undo": pushed,
+                   "rev": self._rev(), "saved": self.live is None}
+            res["state"] = self._state_now()
+            return res
+        finally:
+            self._write_lock.release()
+
     # -------------------------------------------------- 工程读写
     def save(self) -> None:
         """先备份再落盘（备份失败就不写，宁可报错也不覆盖唯一的那份工程）。
@@ -210,7 +317,9 @@ class ApiServer:
         j = self.jobs.get(jid)
         if j is None:
             raise ApiError("not_found", f"没有这个 job：{jid}", {"field": "id", "value": jid})
-        out = dict(j)
+        # 下划线开头的都是内部件（_exporter 是 Exporter 实例、_flag 是 dict），
+        # 直接 dict(j) 回出去会被 json.dumps 撞成 500 —— 渲染进行中就查不了进度了
+        out = {k: v for k, v in j.items() if not str(k).startswith("_")}
         if j.get("started_at") and not j.get("ended_at"):
             out["elapsed_s"] = round(time.time() - j["started_at"], 2)
         return out
@@ -283,6 +392,10 @@ class ApiServer:
                 return 200, {"ok": True, "id": jid, "status": j["status"]}, "application/json"
         if path == "/v1/ops" and method == "POST":
             return 200, self._ops(body), "application/json"
+        if path == "/v1/history" and method == "GET":
+            return 200, self._history(query), "application/json"
+        if path == "/v1/undo" and method == "POST":
+            return 200, self._undo(body), "application/json"
         if path == "/v1/render" and method == "POST":
             return 202, self._render(body), "application/json"
         raise ApiError("not_found", f"没有这个接口：{method} {path}", {"path": path})
@@ -314,16 +427,17 @@ class ApiServer:
         if not self._write_lock.acquire(blocking=False):
             raise ApiError("busy", "另一批 ops 正在写工程，稍后重试", {})
         try:
-            if want_rev:
+            cur = self._rev()          # 记账要用它当 rev_before，所以无条件算
+            if want_rev and cur != want_rev:
                 # 乐观锁：客户端基于 rev=X 算的计划，只能落到还是 X 的工程上。
                 # 检查和写入在同一把锁里，中间不会插进别人的改动。
-                cur = self._rev()
-                if cur != want_rev:
-                    raise ApiError(
-                        "stale",
-                        f"工程已经被改过（你算计划时是 {want_rev}，现在是 {cur}）："
-                        f"重读 /v1/state 再算一遍，别在旧结构上写",
-                        {"if_rev": want_rev, "rev": cur})
+                raise ApiError(
+                    "stale",
+                    f"工程已经被改过（你算计划时是 {want_rev}，现在是 {cur}）："
+                    f"重读 /v1/state 再算一遍，别在旧结构上写",
+                    {"if_rev": want_rev, "rev": cur})
+            # 快照要在动手之前抓：改完再抓就只剩"改之后"了，undo 无处可回
+            snap_before = None if dry else self._snap_now()
             if self.live is not None:
                 # 内挂：整批放到 GUI 线程跑，跑完压一条可撤销的整工程快照
                 res = self.live.apply(data.get("ops"), dry_run=dry,
@@ -342,6 +456,8 @@ class ApiServer:
                         lambda: state_summary(self.project, self._live_path()))
                 else:
                     res["state"] = state_summary(self.project, str(self.project_path))
+                res["batch_id"] = self._record_batch(
+                    cur, res, len(data.get("ops") or []), snap_before)
         finally:
             self._write_lock.release()
         if rid:
@@ -675,6 +791,8 @@ def _make_handler(server: ApiServer):
             rid = (self.headers.get("X-Request-Id") or "").strip()
             try:
                 body = self._read()
+                if method == "GET" and self.path.split("?")[0].rstrip("/").endswith("/events"):
+                    return self._sse(rid)      # 进度流：自己写、自己关
                 code, payload, ctype = server.handle(method, self.path, body, self.headers)
                 self._send(code, payload, ctype, rid)
             except ApiError as e:
@@ -682,6 +800,46 @@ def _make_handler(server: ApiServer):
             except Exception as e:          # noqa: BLE001 —— 接口不该把进程带崩
                 err = ApiError("internal", str(e), {"trace": traceback.format_exc()[-1500:]})
                 self._send(err.http, err.as_dict(rid), "application/json", rid)
+
+        def _sse(self, rid: str):
+            """`GET /v1/job/{id}/events`：SSE 推进度，客户端不用自己算轮询间隔。
+
+            只推"状态/进度/尾日志长度"发生变化的那一次（不变不刷），任务收尾
+            或 stream 超时就发一条 `event: end` 收线。渲染几十秒的活儿，agent
+            可以一边等一边别的，不用卡在 sleep 里猜。
+            """
+            try:
+                if not server._token_ok(self.headers):
+                    raise ApiError("bad_token", "令牌缺失或不匹配（请求头 X-PigCut-Token）")
+                parts = urlparse(self.path).path.rstrip("/").split("/")
+                jid = parts[-2] if len(parts) >= 2 else ""
+                server.job(jid)                        # 不存在就照常回 JSON 404
+                self.send_response(200)
+                self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+                self.send_header("Cache-Control", "no-cache")
+                self.send_header("Connection", "close")
+                self.end_headers()
+                self.close_connection = True
+                deadline = time.time() + SSE_MAX_S
+                last = None
+                while time.time() < deadline:
+                    j = server.job(jid)
+                    sig = (j.get("status"), round(float(j.get("progress") or 0), 3),
+                           len(str(j.get("log_tail") or "")))
+                    if sig != last:
+                        self.wfile.write(b"data: " + json.dumps(j, ensure_ascii=False)
+                                         .encode("utf-8") + b"\n\n")
+                        self.wfile.flush()
+                        last = sig
+                    if j.get("status") in ("done", "failed", "cancelled", "error"):
+                        break
+                    time.sleep(SSE_GAP)
+                self.wfile.write(b"event: end\ndata: {}\n\n")
+                self.wfile.flush()
+            except ApiError as e:
+                self._send(e.http, e.as_dict(rid), "application/json", rid)
+            except (BrokenPipeError, ConnectionResetError, OSError):
+                pass                            # 客户端走了：不算错，安静收场
 
         def do_GET(self):
             self._do("GET")

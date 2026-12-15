@@ -50,7 +50,12 @@ video（V1）/ overlay（V2）/ caption（T1）/ voice（A1）/ bgm（A2）。
    `duration.before → after`，确认这就是你要的效果。
 5. 真写时带 `if_rev=<上一步的 rev>`：工程在你看过之后被别人改过，会回 409 `stale`
    —— 那就重读 `pigcut_state` 重算，不要硬写。
-6. `pigcut_render` 出片 → `pigcut_job` 轮询（`progress` 0~1）到 `done` 拿 `out_path`。
+6. `pigcut_render` 出片 → `pigcut_job(wait_s=120)` 一次等到终态，拿 `out_path`。
+7. 写歪了用 `pigcut_history` 找批次 → `pigcut_undo(batch_id)` 退回那一批之前
+   （注意：从这批起的后续批次会一起丢掉，回包 `dropped` 会列出来）。
+
+【批次】每次真写都会带回 `batch_id`（`b1`/`b2`…），服务端留最近 30 批。
+撤第 N 批 = 工程回到第 N 批开始前的状态，所以第 N 批之后的批次全部失效。
 
 【硬规矩（违反会直接报错，别试）】
 - 一批 ops 是事务：任何一条不合法 → 整批拒绝，工程一个字节都不动。
@@ -174,8 +179,19 @@ TOOLS = [
         "request_id": {"type": "string", "description": "幂等键，重发同一 id 不会重复应用"},
         "save": {"type": "boolean", "description": "真写后是否立刻存盘（默认 true，落 .bak）"}},
        ("ops",)),
-    _t("pigcut_job", "查 / 取消一个异步 job（分析或出片）。",
-       {"job_id": {"type": "string"}, "cancel": {"type": "boolean", "description": "true = 取消"}},
+    _t("pigcut_history", "列最近改过的批次（新的在前）：batch_id / 条数 / rev 前后 / 动了什么。"
+                             "想退回某一批之前，就拿这里的 batch_id 调 pigcut_undo。",
+       {"limit": {"type": "integer", "description": "最多列几条，默认全部（账本最多 30 条）"}}),
+    _t("pigcut_undo", "按批次撤销：把工程盖回那一批「改之前」的样子。"
+                      "语义是从这一批起往下全丢，返回 dropped 列出被丢掉的批次。"
+                      "内挂模式下同时压一条 Ctrl+Z 记录，用户还能反悔。",
+       {"batch_id": {"type": "string", "description": "pigcut_history 里的 batch_id"}},
+       ("batch_id",)),
+    _t("pigcut_job", "查 / 取消 / 等一个异步 job（分析或出片）。"
+                     "wait_s>0 时在服务端等它到终态再回（最多 600 秒），省得自己轮询。",
+       {"job_id": {"type": "string"},
+        "cancel": {"type": "boolean", "description": "true = 取消"},
+        "wait_s": {"type": "integer", "description": "最多等多久（秒，0~600），默认 0 立即返回"}},
        ("job_id",)),
     _t("pigcut_render", "出片（异步）。返回 job_id，用 pigcut_job 轮询到 done 拿 out_path。",
        {"job": {"type": "string", "description": "编码档：h264 / hevc / h264_nvenc / hevc_nvenc"},
@@ -334,11 +350,37 @@ def call_tool(client: Client, name: str, args: dict) -> dict:
             code, r = client.request("POST", "/v1/ops", body)
             return text(r) if code == 200 else err(f"改工程失败 {code}：{r}")
 
+        if name == "pigcut_history":
+            q = ""
+            if args.get("limit"):
+                q = "?limit=%d" % int(args["limit"])
+            code, r = client.request("GET", "/v1/history" + q)
+            return text(r) if code == 200 else err(f"查历史失败 {code}：{r}")
+
+        if name == "pigcut_undo":
+            body = {"batch_id": str(args["batch_id"])}
+            code, r = client.request("POST", "/v1/undo", body, timeout=60)
+            return text(r) if code == 200 else err(f"撤销失败 {code}：{r}")
+
         if name == "pigcut_job":
             jid = urllib.parse.quote(str(args["job_id"]))
-            method = "DELETE" if args.get("cancel") else "GET"
-            code, r = client.request(method, f"/v1/job/{jid}", timeout=30)
-            return text(r) if code in (200, 202) else err(f"job 查询失败 {code}：{r}")
+            if args.get("cancel"):
+                code, r = client.request("DELETE", f"/v1/job/{jid}", timeout=30)
+                return text(r) if code in (200, 202) else err(f"取消失败 {code}：{r}")
+            wait = max(0, min(600, int(args.get("wait_s") or 0)))
+            deadline = time.time() + wait
+            while True:
+                code, r = client.request("GET", f"/v1/job/{jid}", timeout=30)
+                if code not in (200, 202):
+                    return err(f"job 查询失败 {code}：{r}")
+                st = str((r or {}).get("status") or "")
+                if not wait or st in ("done", "failed", "cancelled", "error"):
+                    return text(r)
+                if time.time() >= deadline:
+                    r = dict(r or {})
+                    r["_hint"] = f"等了 {wait}s 还没完（当前 {st}），可以再调一次 wait_s"
+                    return text(r)
+                time.sleep(1.0)
 
         if name == "pigcut_render":
             body = {}

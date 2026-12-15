@@ -164,6 +164,41 @@ def main():
     pump(60)
     check("一条撤销把两条一起带走", clips(win) == base, f"{base} vs {clips(win)}")
 
+    # ---- 4b. 批次账本 + 按批撤销（内挂：必须回 GUI 线程盖回去）
+    code, hist0 = call_in_thread(lambda: req(port, tok, "GET", "/v1/history"))
+    n_hist0 = int(hist0.get("count") or 0)      # 前面几节也写过，账本里已经有货
+
+    code, r1 = call_in_thread(lambda: _add("批次甲", at=500, dur=20))
+    b1 = r1.get("batch_id")
+    code, r2 = call_in_thread(lambda: _add("批次乙", at=540, dur=20))
+    b2 = r2.get("batch_id")
+    check("内挂两批各回 batch_id", bool(b1) and bool(b2) and b1 != b2, (b1, b2))
+    check("两个新批次号接着往上涨", int(b1[1:]) > n_hist0 and int(b2[1:]) > int(b1[1:]),
+          (b1, b2, n_hist0))
+    check("两批都进界面", clips(win) == base + 2, f"{base} -> {clips(win)}")
+
+    code, hist = call_in_thread(lambda: req(port, tok, "GET", "/v1/history"))
+    ids = [b["batch_id"] for b in hist.get("items") or []]
+    check("内挂 history 新的在前", ids[:2] == [b2, b1], ids)
+
+    tracks_before = win.project.tracks
+    code, res = call_in_thread(
+        lambda: req(port, tok, "POST", "/v1/undo", {"batch_id": b1}), timeout=60)
+    check("内挂 POST /v1/undo 200", code == 200, res)
+    check("撤销后界面片段回到改前", clips(win) == base, f"{base} vs {clips(win)}")
+    check("撤销盖的是同一棵树（轨道列表没被换掉）", win.project.tracks is tracks_before)
+    check("撤销不替用户落盘", res.get("saved") is False, res.get("saved"))
+    check("内挂撤销压了撤销记录", res.get("undo") is True, res.get("undo"))
+
+    win.view.undo_stack.undo()
+    pump(60)
+    check("Ctrl+Z 能把这次撤销反悔回来", clips(win) == base + 2, f"{base} vs {clips(win)}")
+    win.view.undo_stack.redo()
+    pump(60)
+    code, hist = call_in_thread(lambda: req(port, tok, "GET", "/v1/history"))
+    check("撤销只丢这批及其后，早先批次还在",
+          hist.get("count") == n_hist0 and b2 not in (hist.get("undoable") or []), hist)
+
     # ---- 5. dry_run 不动工程、不压撤销
     depth0 = len(win.view.undo_stack._undo) if hasattr(win.view.undo_stack, "_undo") else -1
     code, res = call_in_thread(lambda: req(port, tok, "POST", "/v1/ops", {

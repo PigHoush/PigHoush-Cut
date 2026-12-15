@@ -1,7 +1,7 @@
 r"""MCP 壳验收（阶段 3 第一块）：真起服务 + 真起 `python -m app.api.mcp` 子进程，走 stdio 收发。
 
 覆盖：
-1. 握手：initialize / ping / tools/list（10 个 tool，schema 齐全）
+1. 握手：initialize / ping / tools/list（12 个 tool，schema 齐全）
 2. 读：version / state / media / clip
 3. 抽帧：inline 回 image/png（base64 解出来真是 PNG），inline=false 只回 meta
 4. 分析：scenes 同步 200；transcript 转 job → pigcut_job 轮询到 done
@@ -133,10 +133,11 @@ def main() -> int:
 
     tools = (m.call("tools/list").get("result") or {}).get("tools") or []
     names = [t["name"] for t in tools]
-    check("tools/list 有 10 个 tool", len(tools) == 10, names)
-    check("10 个名字都对得上",
+    check("tools/list 有 12 个 tool", len(tools) == 12, names)
+    check("12 个名字都对得上",
           names == ["pigcut_version", "pigcut_state", "pigcut_clip", "pigcut_media",
-                    "pigcut_frame", "pigcut_analysis", "pigcut_ops", "pigcut_job",
+                    "pigcut_frame", "pigcut_analysis", "pigcut_ops", "pigcut_history",
+                    "pigcut_undo", "pigcut_job",
                     "pigcut_render", "pigcut_pipeline"], names)
     check("每个 tool 都有 inputSchema",
           all(isinstance(t.get("inputSchema"), dict) and "properties" in t["inputSchema"]

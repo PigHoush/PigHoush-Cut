@@ -2,6 +2,53 @@
 
 按版本倒序。每条都带实测数字，不做「已优化」这类空话。
 
+### v0.8.45 · 批次账本 / 按批撤销 / 进度流（2026-12-15）
+
+v0.8.44 给了 agent 指纹和干跑，但改歪了只能靠 GUI 的 Ctrl+Z 一路退；长任务（出片、
+转写）也只能自己 sleep 着轮询。这一版补"改坏了怎么退"和"跑着的时候怎么看"。
+
+**1. 批次账本 `batch_id`**
+
+每次真写（非 dry_run）成功，服务端记一条：`batch_id`（`b1`/`b2`…）、时间、条数、
+`rev_before`/`rev_after`、`changes.counts`、`duration`、`saved`，**外加一份"改之前"的
+整工程快照**（`commands.snap_project` 那套）。只留最近 30 批（`MAX_BATCHES`），
+超了从最老的丢，快照一起丢。回包顶层多一个 `batch_id`。
+
+快照在 `apply_ops` **之前**抓 —— 改完再抓只剩"改之后"，undo 无处可回。
+
+**2. `GET /v1/history` / `POST /v1/undo`**
+
+`history` 新的在前，带 `count` / `items` / `undoable` / `keep`，`?limit=` 截断。
+`undo {batch_id}` 把工程盖回那一批开始之前，并把**这一批及其后所有批次一起丢掉**
+（`dropped` 列出来）。之所以"往后全丢"：撤了第 2 批，第 3、4 批就是建立在已经不存在的
+状态上，留着只会让 history 说谎，下一次拿旧 `batch_id` 来撤必失败。
+
+内挂模式走 `ApiBridge.restore(snap)`：回 GUI 线程 `restore_from_snapshot`（`tracks[:]`
+保列表身份，用户手上的时间轴引用不失效），再压一条 `RestoreProject`，所以
+**Ctrl+Z 还能把这次撤销反悔回来**；并且照旧不落盘（`saved=false`）。
+撤销同样受「允许 AI 修改工程」闸门管，关掉回 403 `forbidden`。
+
+**3. `GET /v1/job/{id}/events`（SSE）**
+
+`text/event-stream`，0.3 s 采样（`SSE_GAP`），只在「状态 / 进度 / 尾日志长度」变化时推
+`data: {...}`，任务进终态（done/failed/cancelled/error）或超过 1800 s 就发
+`event: end` 收线；客户端断开（BrokenPipe/ConnectionReset）安静收场，不写错误日志。
+
+**4. 顺手修的真 bug**：`job()` 以前直接 `dict(j)` 回出去，而渲染中的 job 字典里挂着
+`_exporter`（Exporter 实例）——`json.dumps` 会撞 500，等于**渲着片的时候查不了进度**。
+现在剥掉所有下划线私有键；用例里专门塞了个 `_exporter=object()` 的假 job 验这一条。
+
+**5. MCP 侧**：新增 `pigcut_history` / `pigcut_undo`；`pigcut_job` 加 `wait_s`
+（0~600）—— MCP 调用本身是阻塞的，SSE 用不上，服务端替你轮询到终态再回，
+省得模型自己 sleep。`INSTRUCTIONS` 补第 7 步（写歪了怎么退）与批次口径。
+
+**验收**：新增 `tools\_test_api_batch.py` 37 项全绿（账本字段/新的在前/limit；撤 b1 连带
+dropped b1+b2、rev 回到 rev0、片段数回退、字幕消失；撤已消失批次 404、缺 batch_id 400、
+只读 403；撤销后编号不复用；带 Exporter 的 job 能查；SSE 收 3 条以上 data 且末条 done、
+带 out_path、有 event: end；MCP 三个口连通）。`tools\_test_api_live.py` 28 → 39 项
+（真窗口：两批各回 batch_id 且递增、history 新的在前、内挂 undo 回 GUI 线程盖同一棵树、
+压了撤销记录、Ctrl+Z 能反悔、只丢这批及其后）。
+
 ### v0.8.44 · Agent 接入三件：工程指纹 rev / 干跑改动明细 / MCP 说明书（2026-12-15）
 
 阶段 3 收尾后 agent 已经能改了，但它是"蒙眼改"：改之前看不到会动哪几段、改的时候
