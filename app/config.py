@@ -13,6 +13,9 @@
 - `undo_depth`        撤销栈深度（默认 200；夹到 20–5000，太小会一剪就丢历史）
 - `preview_height`    预览片输出高度（默认 720；0 = 跟画布原尺寸，不会放大）
 - `preview_nvenc`     预览是否用显卡编码（默认 0）：720p 短片实测 nvenc 反而慢 0.1s、文件大 60%（每段都要重建编码器），软编 veryfast 已经够快；成片很长/特效很重时改 1 试试
+- `api_port`          `--api` 监听端口（默认 8765；0 = 随机，实际端口写 runtime\\cache\\api.json）
+- `api_token`         接口令牌（一般留空：首次启动自动生成 32 位并落 runtime\\cache\\api_token.txt，不写本文件免得被提交；手填则以此为准；env PIGCUT_API_TOKEN 优先级最高）
+- `api_extra_roots`   接口允许读写的额外目录（数组，默认空；只开工程目录之外的素材盘时才填）
 """
 from __future__ import annotations
 
@@ -32,6 +35,10 @@ DEFAULTS = {
     "undo_depth": 200,
     "preview_height": 720,
     "preview_nvenc": 0,
+    # ---- v0.8.39 AI 接口（阶段 1）----
+    "api_port": 8765,
+    "api_token": "",
+    "api_extra_roots": [],
 }
 
 ENV_MAP = {
@@ -44,6 +51,8 @@ ENV_MAP = {
     "PIGCUT_UNDO_DEPTH": "undo_depth",
     "PIGCUT_PREVIEW_HEIGHT": "preview_height",
     "PIGCUT_PREVIEW_NVENC": "preview_nvenc",
+    "PIGCUT_API_PORT": "api_port",
+    "PIGCUT_API_TOKEN": "api_token",
 }
 
 

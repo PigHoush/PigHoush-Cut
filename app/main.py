@@ -39,6 +39,10 @@ def main() -> int:
         return _gui_smoke()
     if "--clean-cache" in sys.argv[1:]:
         return _clean_cache()
+    if "--api" in sys.argv[1:]:
+        return _api()
+    if "--run-plan" in sys.argv[1:]:
+        return _run_plan()
     from app.ui.main_window import run
     return run()
 
@@ -108,6 +112,119 @@ def _opt_value(argv, name: str) -> str:
     if len(argv) > i + 1 and not argv[i + 1].startswith("--"):
         return argv[i + 1]
     return ""
+
+
+def _default_project() -> Path:
+    """没给 --project 时的默认工程：唯一那份真实工程（存读演示.otio）。"""
+    from app.roots import ROOT
+    cand = ROOT / "projects" / "存读演示.otio"
+    if cand.exists():
+        return cand
+    found = sorted((ROOT / "projects").glob("*.otio")) if (ROOT / "projects").exists() else []
+    if found:
+        return found[0]
+    return cand
+
+
+def _api() -> int:
+    """`--api`：起本机接口服务，不建主窗（阶段 1 只操作文件工程）。
+
+    用法：
+    `--api`                          默认工程
+    `--api --project <path.otio>`    指定工程
+    `--api --port 0`                 随机端口（实际端口写 runtime\\cache\\api.json）
+    `--api --token <tok>`            临时令牌（默认读 PIGCUT_API_TOKEN → config.json → runtime\\cache\\api_token.txt）
+    """
+    from app.roots import ROOT
+    from app.api.server import resolve_token, serve
+
+    argv = sys.argv[1:]
+    raw = _opt_value(argv, "--project")
+    project = Path(raw) if raw else _default_project()
+    if not project.exists():
+        print(f"[api] 工程不存在：{project}（用 --project 指定）", flush=True)
+        return 2
+    raw_port = _opt_value(argv, "--port")
+    if raw_port:
+        try:
+            port = int(raw_port)
+        except ValueError:
+            print(f"[api] --port 不是整数：{raw_port}", flush=True)
+            return 2
+    else:
+        from app.config import num as cfg_num
+        port = cfg_num("api_port", 8765, 0, 65535)
+    token = _opt_value(argv, "--token") or resolve_token()
+
+    from PySide6.QtCore import QCoreApplication
+    from app.api.schema import ApiError
+
+    app = QCoreApplication.instance() or QCoreApplication(sys.argv[:1])
+    try:
+        httpd = serve(ROOT, project, port=port, token=token,
+                      announce=lambda s: print(s, flush=True))
+    except ApiError as e:
+        print(f"[api] {e.code}: {e.message}", flush=True)
+        return 2
+    print("[api] Ctrl+C 或关掉进程即停", flush=True)
+    try:
+        return app.exec()
+    finally:
+        httpd.shutdown()
+
+
+def _run_plan() -> int:
+    """`--run-plan <json>`：读一份 ops，跑完退出（流水线用）。
+
+    JSON 形状：`{"project": "...", "dry_run": false, "ops": [...]}`；
+    也可以直接是一个 ops 数组。结果原样打一份 JSON 到 stdout。
+    """
+    import json
+
+    from app.roots import ROOT
+    from app.api.ops import apply_ops
+    from app.api.schema import ApiError
+    from app.api.server import save_with_backup
+    from app.io import otio
+
+    raw = _opt_value(sys.argv[1:], "--run-plan")
+    if not raw:
+        print("[run-plan] 缺 JSON 路径：--run-plan plan.json", flush=True)
+        return 2
+    src = Path(raw)
+    if not src.exists():
+        print(f"[run-plan] 文件不存在：{src}", flush=True)
+        return 2
+    try:
+        doc = json.loads(src.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as e:
+        print(f"[run-plan] 读不了这份 JSON：{e}", flush=True)
+        return 2
+    if isinstance(doc, list):
+        doc = {"ops": doc}
+    if not isinstance(doc, dict):
+        print("[run-plan] JSON 要是对象或数组", flush=True)
+        return 2
+    raw_p = str(doc.get("project") or "")
+    project_path = Path(raw_p) if raw_p else _default_project()
+    if not project_path.is_absolute():
+        project_path = ROOT / project_path
+    if not project_path.exists():
+        print(f"[run-plan] 工程不存在：{project_path}", flush=True)
+        return 2
+    project, media, _fixed = otio.load_bundle(project_path)
+    dry = bool(doc.get("dry_run"))
+    try:
+        res = apply_ops(project, doc.get("ops"), dry_run=dry, root=ROOT,
+                        path=str(project_path))
+        if not dry:
+            save_with_backup(project, media, project_path)
+            res["saved"] = str(project_path)
+    except ApiError as e:
+        print(json.dumps(e.as_dict(), ensure_ascii=False, indent=2), flush=True)
+        return 2
+    print(json.dumps(res, ensure_ascii=False, indent=2), flush=True)
+    return 0
 
 
 def _clean_cache() -> int:

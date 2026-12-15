@@ -8,5 +8,8 @@
   "cache_max_mb": 0,
   "undo_depth": 200,
   "preview_height": 720,
-  "preview_nvenc": 0
+  "preview_nvenc": 0,
+  "api_port": 8765,
+  "api_token": "",
+  "api_extra_roots": []
 }

@@ -2,6 +2,72 @@
 
 按版本倒序。每条都带实测数字，不做「已优化」这类空话。
 
+### v0.8.39 · AI 接口阶段 1：无界面 ops + 出片（2026-12-15）
+
+按 `docs\AI接口契约草案.md` 第 11 节的阶段 1 落地。**先落 OTIO 往返用例，再开写权限** ——
+契约里这条是硬前置，因为特效 / 蒙版 / 关键帧 / 七色 HSL / 曲线全靠自定义扩展，
+掉一个字段，AI 剪完的片子就跟预览不一样。用例先揪出一处真问题：`huesat`（色相饱和度曲线）
+写进去读回来变 `None`。查下来不是序列化漏字段，是 `engine/huesat.norm()` 有意丢弃"没弯"的
+曲线（我的测试数据 [[0,0.5],[1,0.5]] 本来就是恒等线），改成真弯的曲线后 23/23 全绿 ——
+记一笔，免得下次再当 bug 查一遍。
+
+**1. `app/api/`（schema / ops / server），不 import 任何 `app/ui/*`**
+
+| 文件 | 职责 |
+|---|---|
+| `schema.py` | 接口版本、错误模型（业务码 ↔ HTTP 码）、`/state` 与 `/clip` 的序列化、数值/枚举/布尔白名单 |
+| `ops.py` | op 定义与校验，三种入口共用这一份 |
+| `server.py` | 127.0.0.1 HTTP、令牌、单写锁、`request_id` 幂等、job 队列、`.bak` 备份 |
+
+**2. 事务语义：在副本上跑，失败零改动**
+
+`apply_ops()` 先 `copy.deepcopy` 一份工程，所有 op 只在副本上改；任何一条抛错就直接
+`ApiError` 上抛，原工程一个字节都没动；全过才把副本字段一次性盖回原对象（保住对象
+身份，将来 GUI 持有的引用不失效）。这样就不需要给 8 条 op 各写一套逆向 undo ——
+失败路径根本不存在半成品。`dry_run` 同样真跑一遍（否则算不出"215 → 58 帧"），
+只是最后不盖回。
+
+**3. 先落 8 条 op**
+
+`insert_media` / `remove_clip` / `trim` / `move` / `split` / `set_attr` / `set_param`（含
+`keys` 关键帧 + `ease`）/ `fx`（认代码也认中文名，如 `锐化` → `sharpen`）。
+
+- 上下界与检查器**同源**：数值白名单直接取 `KF_PROPS`（x/y/scale/rot/opacity/gain…），
+  避免"接口允许 3.0、滑杆夹回 1.5"两边打架；帧号一律整数，浮点直接拒。
+- 重叠不再靠"能塞就塞"：`insert_media` / `move` / `trim` 撞到同轨已有片段一律 422，
+  要顶开显式传 `ripple: 1`，回包里写明顺延了哪几段。
+- 轨道 kind 和素材 kind 不是一套词（轨道是 `caption/adjust/overlay/video/voice/bgm`，
+  素材是 `video/still/audio`），显式对表；视频塞字幕轨、音频塞画面轨都拒绝。
+
+**4. `--api` / `--run-plan` 两个入口**
+
+- `--api`：起服务、不建主窗；端口 `api_port`（0 = 随机）、令牌 `api_token`
+  （一般留空 → 首次启动生成 32 位并落 `runtime\cache\api_token.txt`；**不写 `config.json`**，
+  那是入库文件，写进去等于把令牌推上 GitHub），实际端口与令牌写 `runtime\cache\api.json`
+- `--run-plan plan.json`：读一份 ops 跑完退出（`project` / `dry_run` / `ops` 三个键，
+  也可以直接给数组），结果 JSON 打 stdout，脚本里能直接判 0/2
+
+**5. HTTP 面（阶段 1）**
+
+`GET /v1/version`（免令牌）、`/v1/state`（`?full=1` 全字段、`?limit=&cursor=` 分页）、
+`/v1/clip/{id}`、`/v1/media`、`/v1/job/{id}`（GET 轮询 / DELETE 取消）、
+`POST /v1/ops`、`POST /v1/render`（202 + job，参数透传 `Exporter.start`）。
+渲染在独立线程里自建 `QEventLoop` 等 `finished/failed` 信号，不占主线程。
+
+**6. 验收**
+
+- `tools\_test_otio_roundtrip.py`：**23 项全绿**，含"二次保存字节一致"与富字段
+  （3 层特效栈 / 关键帧 / 七色 HSL / 三路色轮 / 四点曲线 / 蒙版 / 裁剪 / 文字 / 变速控制点）往返
+- `tools\_test_api_v1.py`：**70 项全绿**，含事务回滚、`dry_run` 不动工程、幂等重发、
+  401/404/422、路径白名单、真出 3 帧（320×180，job 1 次 done）、`--run-plan` 子进程端到端
+- 全量回归 153 份（含两份新用例）**全绿、零超时**；跑批时顺手揪出两处不稳定并修掉：
+  - `_smoke_trackheight` 在批处理高负载下偶发「拖动到 64±2 → 79」：用例在改完行高后没等布局落定就按下，
+    按下锚点算在旧几何上。改为先 `pump(40)`，并补 3 条锚点自检（命中行 / 按下 y / 基准高），
+    这样数值不对时能直接看出是锚点漂还是产品算错
+  - `_smoke_ai_real` 偶发「跑完自动出队 → is_running 仍为真」：**这是真 bug**。`AiRunner._run`
+    原先在 `finally` 里 `pop`，而 `finished` 信号在 `try` 里就发了，主线程收到信号时工作线程可能还没出队 ——
+    用户跑完立刻再点「分析」会被 `start` 拒掉。改成先出队、再按「取消 / 失败 / 完成」发信号
+
 ### v0.8.38 · 小按钮方角的真凶：Qt 会丢弃超半高的圆角（2026-12-15）
 
 **1. `border-radius` 大于控件半高时，Qt 整条丢弃且不报错**

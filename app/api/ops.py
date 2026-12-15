@@ -1,0 +1,518 @@
+"""ops 定义与校验 —— 三种入口（`--api` / `--run-plan` / 将来的 GUI 内挂）共用这一份。
+
+事务语义（契约第 6 节，硬规矩）：
+- 先 `copy.deepcopy` 一份工程，所有 op 只在副本上改
+- 任何一条不过 → 抛 `ApiError`，原工程**一个字节都没动**
+- 全过 → 一次性把副本的字段盖回原对象（保住对象身份，GUI 侧引用不失效）
+
+这样就不需要"逐条 undo"的逆向逻辑：失败路径根本不存在半成品。
+"""
+from __future__ import annotations
+
+import copy
+import dataclasses
+from pathlib import Path
+
+from ..io import probe
+from ..model.project import Clip, Project, Track
+from .schema import (ApiError, _BOOL, _DICT, _ENUM, _INT_FIELDS, _NUM, _STR,
+                     FX_CODES, clip_full, fx_code, state_summary)
+
+MAX_OPS = 200           # 一批最多 200 条：再多就该分几次，回包也看得清
+
+
+# ---------------------------------------------------------------- 小工具
+def _int(op: dict, key: str, default=None, lo=None, hi=None) -> int | None:
+    if key not in op or op[key] is None:
+        return default
+    raw = op[key]
+    if isinstance(raw, bool) or not isinstance(raw, (int, float)):
+        raise ApiError("bad_request", f"{key} 要是整数帧号，收到 {type(raw).__name__}",
+                       {"field": key, "value": raw})
+    v = int(raw)
+    if v != raw:
+        raise ApiError("bad_request", f"{key} 是帧号，不能带小数：{raw}",
+                       {"field": key, "value": raw})
+    if lo is not None and v < lo:
+        raise ApiError("out_of_range", f"{key} 不能小于 {lo}：{v}",
+                       {"field": key, "value": v, "min": lo})
+    if hi is not None and v > hi:
+        raise ApiError("out_of_range", f"{key} 不能大于 {hi}：{v}",
+                       {"field": key, "value": v, "max": hi})
+    return v
+
+
+def _num(op: dict, key: str, default=None) -> float | None:
+    if key not in op or op[key] is None:
+        return default
+    raw = op[key]
+    if isinstance(raw, bool) or not isinstance(raw, (int, float)):
+        raise ApiError("bad_request", f"{key} 要是数字，收到 {type(raw).__name__}",
+                       {"field": key, "value": raw})
+    return float(raw)
+
+
+def _check_range(field: str, value: float) -> float:
+    lo, hi = _NUM[field]
+    if value < lo or value > hi:
+        raise ApiError("out_of_range",
+                       f"{field} 超出范围 {lo:g}~{hi:g}：{value:g}",
+                       {"field": field, "value": value, "min": lo, "max": hi})
+    return value
+
+
+def _track(project: Project, tag: str) -> Track:
+    t = project.find_track(tag) if tag else None
+    if t is None:
+        raise ApiError("not_found", f"没有这条轨道：{tag}",
+                       {"field": "track", "value": tag,
+                        "tracks": [x.tag for x in project.tracks]})
+    return t
+
+
+def _clip(project: Project, cid) -> tuple[Clip, Track]:
+    if cid is None:
+        raise ApiError("bad_request", "缺 clip_id", {"field": "clip_id"})
+    if isinstance(cid, bool) or not isinstance(cid, int):
+        raise ApiError("bad_request", "clip_id 要是整数", {"field": "clip_id", "value": cid})
+    for t in project.tracks:
+        for c in t.clips:
+            if c.id == cid:
+                return c, t
+    raise ApiError("not_found", f"没有这个片段：{cid}",
+                   {"field": "clip_id", "value": cid})
+
+
+def _next_id(project: Project) -> int:
+    return max([c.id for c in project.all_clips()] + [0]) + 1
+
+
+def _overlaps(track: Track, start: int, dur: int, skip: Clip | None = None) -> list[Clip]:
+    return [c for c in track.clips
+            if c is not skip and c.start < start + dur and start < c.end]
+
+
+def _shift_after(track: Track, at: int, delta: int) -> None:
+    for c in track.clips:
+        if c.start >= at:
+            c.start = max(0, c.start + delta)
+    track.clips.sort(key=lambda c: c.start)
+
+
+def _inside(path: Path, roots: list[Path]) -> bool:
+    try:
+        p = path.resolve()
+    except OSError:
+        return False
+    for r in roots:
+        try:
+            p.relative_to(Path(r).resolve())
+            return True
+        except (ValueError, OSError):
+            continue
+    return False
+
+
+def _media_root_error(path: Path, roots: list[Path]) -> ApiError:
+    return ApiError("unsupported",
+                    f"路径不在白名单里：{path}（允许工程目录与 api_extra_roots）",
+                    {"field": "path", "value": str(path),
+                     "allowed_roots": [str(r) for r in roots]})
+
+
+def _kind_ok(track_kind: str, media_kind: str) -> bool:
+    """轨道 kind 是模型那六种（caption/adjust/overlay/video/voice/bgm），
+    素材 kind 只有 video/still/audio —— 两边不是一套词，必须显式对表。"""
+    if media_kind == "audio":
+        return track_kind in ("voice", "bgm")
+    return track_kind in ("video", "overlay")
+
+
+_DEFAULT_TAG = {"video": "V1", "still": "V2", "audio": "A1"}
+
+
+def _default_track(project: Project, media_kind: str) -> Track:
+    want = _DEFAULT_TAG.get(media_kind, "V1")
+    t = project.find_track(want)
+    if t is not None:
+        return t
+    kinds = ("voice", "bgm") if media_kind == "audio" else ("video", "overlay")
+    for t in project.tracks:
+        if t.kind in kinds:
+            return t
+    raise ApiError("not_found", f"工程里没有可用的{kinds[0]}轨",
+                   {"field": "track", "tracks": [x.tag for x in project.tracks]})
+
+
+# ---------------------------------------------------------------- 单条 op
+def _op_insert_media(project: Project, op: dict, ctx: dict) -> None:
+    raw = (op.get("path") or "").strip()
+    if not raw:
+        raise ApiError("bad_request", "insert_media 缺 path", {"field": "path"})
+    p = Path(raw)
+    if not p.is_absolute():
+        p = Path(ctx["root"]) / p
+    if not p.exists():
+        raise ApiError("not_found", f"素材文件不存在：{p}", {"field": "path", "value": str(p)})
+    if not _inside(p, ctx["roots"]):
+        raise _media_root_error(p, ctx["roots"])
+    fps = int(project.fps)
+    try:
+        info = probe.probe(p, fps)
+    except Exception as e:                    # noqa: BLE001 —— ffprobe 任何失败都是"这文件用不了"
+        raise ApiError("validation_failed", f"ffprobe 读不了这个文件：{e}",
+                       {"field": "path", "value": str(p)}) from None
+    kind = info.kind
+    tag = op.get("track") or ""
+    track = _track(project, tag) if tag else _default_track(project, kind)
+    if not _kind_ok(track.kind, kind):
+        raise ApiError("validation_failed",
+                       f"{kind} 素材不能放进 {track.tag}（{track.kind} 轨）",
+                       {"field": "track", "value": track.tag,
+                        "media_kind": kind, "track_kind": track.kind})
+    at = _int(op, "at", 0, lo=0)
+    src_in = _int(op, "src_in", 0, lo=0)
+    dur = _int(op, "dur", None, lo=1)
+    if dur is None:
+        dur = info.dur if kind != "still" else max(1, int(round(fps * 5)))
+    if dur < 1:
+        raise ApiError("out_of_range", "dur 至少 1 帧", {"field": "dur", "value": dur})
+    if kind != "still" and info.dur > 0 and src_in + dur > info.dur:
+        raise ApiError("out_of_range",
+                       f"取用区间超出素材长度：src_in {src_in} + dur {dur} > {info.dur} 帧",
+                       {"field": "dur", "value": dur, "available": info.dur})
+    speed = _num(op, "speed", 1.0)
+    _check_range("speed", speed)
+    name = (op.get("name") or p.stem or "素材").strip()
+
+    clash = _overlaps(track, at, dur)
+    if clash:
+        if op.get("ripple"):
+            _shift_after(track, at, dur)
+            ctx["warnings"].append({"op_index": ctx["i"],
+                                    "message": f"{track.tag} 上 {len(clash)} 段被顺延 {dur} 帧"})
+        else:
+            raise ApiError("validation_failed",
+                           f"{track.tag} 在 {at}~{at + dur} 已有片段，未加 ripple",
+                           {"field": "at", "value": at,
+                            "conflict_ids": [c.id for c in clash]})
+    clip = Clip(id=_next_id(project), name=name, start=at, dur=dur,
+                src_in=src_in, src=str(p), track=track.tag, speed=speed)
+    track.clips.append(clip)
+    track.clips.sort(key=lambda c: c.start)
+    ctx["created"].append({"op_index": ctx["i"], "clip_id": clip.id, "track": track.tag})
+
+
+def _op_remove_clip(project: Project, op: dict, ctx: dict) -> None:
+    clip, track = _clip(project, op.get("clip_id"))
+    if track.locked:
+        raise ApiError("validation_failed", f"{track.tag} 已锁定", {"field": "track", "value": track.tag})
+    track.clips.remove(clip)
+    if op.get("ripple"):
+        _shift_after(track, clip.start, -clip.dur)
+
+
+def _src_frames(clip: Clip, fps: int, ctx: dict) -> int | None:
+    """素材真实长度（帧）；没有源 / 读不到就返回 None（此时不卡上限）。"""
+    if not clip.src:
+        return None
+    key = str(clip.src)
+    if key not in ctx["src_cache"]:
+        try:
+            ctx["src_cache"][key] = probe.probe(clip.src, fps).dur
+        except Exception:                      # noqa: BLE001
+            ctx["src_cache"][key] = 0
+    v = ctx["src_cache"][key]
+    return v or None
+
+
+def _op_trim(project: Project, op: dict, ctx: dict) -> None:
+    clip, track = _clip(project, op.get("clip_id"))
+    if track.locked:
+        raise ApiError("validation_failed", f"{track.tag} 已锁定", {"field": "track", "value": track.tag})
+    start, dur, src_in = clip.start, clip.dur, clip.src_in
+    if "start" in op:
+        new_start = _int(op, "start", None, lo=0)
+        delta = new_start - start
+        src_in += delta
+        dur -= delta
+        start = new_start
+    if "end" in op:
+        end = _int(op, "end", None, lo=0)
+        dur = end - start
+    if "dur" in op:
+        dur = _int(op, "dur", None, lo=1)
+    if "src_in" in op:
+        src_in = _int(op, "src_in", None, lo=0)
+    if dur < 1:
+        raise ApiError("out_of_range", f"裁完只剩 {dur} 帧，片段至少要 1 帧",
+                       {"field": "dur", "value": dur})
+    if src_in < 0:
+        raise ApiError("out_of_range", "src_in 不能为负", {"field": "src_in", "value": src_in})
+    avail = _src_frames(clip, int(project.fps), ctx)
+    if avail and src_in + dur > avail:
+        raise ApiError("out_of_range",
+                       f"取用区间超出素材长度：{src_in} + {dur} > {avail} 帧",
+                       {"field": "dur", "value": dur, "available": avail})
+    clash = _overlaps(track, start, dur, skip=clip)
+    if clash:
+        if op.get("ripple"):
+            _shift_after(track, start, dur - clip.dur)
+        else:
+            raise ApiError("validation_failed",
+                           f"{track.tag} 上会与 {[c.id for c in clash]} 重叠；要顶开它们请传 ripple=1",
+                           {"field": "dur", "value": dur,
+                            "conflict_ids": [c.id for c in clash]})
+    clip.start, clip.dur, clip.src_in = start, dur, src_in
+    track.clips.sort(key=lambda c: c.start)
+
+
+def _op_move(project: Project, op: dict, ctx: dict) -> None:
+    clip, track = _clip(project, op.get("clip_id"))
+    if track.locked:
+        raise ApiError("validation_failed", f"{track.tag} 已锁定", {"field": "track", "value": track.tag})
+    tag = op.get("track")
+    tgt = _track(project, tag) if tag else track
+    if tgt.locked:
+        raise ApiError("validation_failed", f"{tgt.tag} 已锁定", {"field": "track", "value": tgt.tag})
+    if tgt is not track:
+        k = probe.kind_of(Path(clip.src)) if clip.src and Path(clip.src).exists() else "video"
+        if not _kind_ok(tgt.kind, k):
+            raise ApiError("validation_failed",
+                           f"{clip.id} 是 {k}，不能放进 {tgt.tag}（{tgt.kind} 轨）",
+                           {"field": "track", "value": tgt.tag})
+    start = _int(op, "start", clip.start, lo=0)
+    clash = _overlaps(tgt, start, clip.dur, skip=clip)
+    if clash:
+        if op.get("ripple"):
+            _shift_after(tgt, start, clip.dur)
+        else:
+            raise ApiError("validation_failed",
+                           f"{tgt.tag} 目标位置已被 {[c.id for c in clash]} 占用；要顶开请传 ripple=1",
+                           {"field": "start", "value": start,
+                            "conflict_ids": [c.id for c in clash]})
+    if tgt is not track:
+        track.clips.remove(clip)
+        tgt.clips.append(clip)
+        clip.track = tgt.tag
+    clip.start = start
+    tgt.clips.sort(key=lambda c: c.start)
+
+
+def _op_split(project: Project, op: dict, ctx: dict) -> None:
+    clip, track = _clip(project, op.get("clip_id"))
+    if track.locked:
+        raise ApiError("validation_failed", f"{track.tag} 已锁定", {"field": "track", "value": track.tag})
+    at = _int(op, "at", None)
+    if at is None:
+        raise ApiError("bad_request", "split 缺 at（时间轴帧）", {"field": "at"})
+    if at <= clip.start or at >= clip.end:
+        raise ApiError("out_of_range",
+                       f"切点 {at} 必须严格落在片段内部 {clip.start}~{clip.end}",
+                       {"field": "at", "value": at,
+                        "clip": [clip.start, clip.end]})
+    off = at - clip.start
+    tail = copy.copy(clip)
+    tail.id = _next_id(project)
+    tail.start = at
+    tail.dur = clip.dur - off
+    tail.src_in = clip.src_in + off
+    tail.fade_in = 0
+    clip.dur = off
+    clip.fade_out = 0
+    track.clips.append(tail)
+    track.clips.sort(key=lambda c: c.start)
+    ctx["created"].append({"op_index": ctx["i"], "clip_id": tail.id, "track": track.tag})
+
+
+def _op_set_attr(project: Project, op: dict, ctx: dict) -> None:
+    clip, track = _clip(project, op.get("clip_id"))
+    attrs = op.get("attrs")
+    if not isinstance(attrs, dict) or not attrs:
+        raise ApiError("bad_request", "set_attr 需要非空 attrs 对象", {"field": "attrs"})
+    for key, val in attrs.items():
+        if key in _NUM:
+            if isinstance(val, bool) or not isinstance(val, (int, float)):
+                raise ApiError("bad_request", f"{key} 要是数字", {"field": key, "value": val})
+            if key in _INT_FIELDS:
+                if float(val) != int(val):
+                    raise ApiError("bad_request", f"{key} 是整数（帧/像素）",
+                                   {"field": key, "value": val})
+                setattr(clip, key, int(val))
+            else:
+                setattr(clip, key, _check_range(key, float(val)))
+        elif key in _BOOL:
+            if not isinstance(val, bool):
+                raise ApiError("bad_request", f"{key} 要是 true/false", {"field": key, "value": val})
+            setattr(clip, key, val)
+        elif key in _STR:
+            if not isinstance(val, str):
+                raise ApiError("bad_request", f"{key} 要是字符串", {"field": key, "value": val})
+            setattr(clip, key, val)
+        elif key in _ENUM:
+            if val not in _ENUM[key]:
+                raise ApiError("unsupported", f"{key} 不认识：{val}",
+                               {"field": key, "value": val, "allowed": _ENUM[key]})
+            setattr(clip, key, val)
+        elif key in _DICT:
+            if not isinstance(val, (dict, type(None))):
+                raise ApiError("bad_request", f"{key} 要是对象或 null", {"field": key, "value": val})
+            setattr(clip, key, val)
+        elif key == "fx":
+            code = fx_code(val if isinstance(val, str) else "")
+            clip.fx = code
+            if code and code not in clip.fx_stack:
+                clip.fx_stack = [code] + list(clip.fx_stack)
+        elif key == "fx_stack":
+            _apply_fx_stack(clip, val)
+        else:
+            raise ApiError("unsupported", f"不能通过接口写这个字段：{key}",
+                           {"field": key,
+                            "allowed": sorted(list(_NUM) + list(_BOOL) + list(_STR)
+                                              + list(_ENUM) + list(_DICT)
+                                              + ["fx", "fx_stack"])})
+    if op.get("lock") and not track.locked:
+        track.locked = True
+
+
+def _op_set_param(project: Project, op: dict, ctx: dict) -> None:
+    clip, _track_obj = _clip(project, op.get("clip_id"))
+    path = (op.get("path") or "").strip()
+    if path not in _NUM:
+        raise ApiError("unsupported", f"这个参数不在白名单里：{path or '(空)'}",
+                       {"field": "path", "value": path, "allowed": sorted(_NUM)})
+    keys = op.get("keys")
+    if keys is not None:
+        if not isinstance(keys, list) or not keys:
+            raise ApiError("bad_request", "keys 要是非空数组", {"field": "keys"})
+        pts = []
+        for k in keys:
+            if not isinstance(k, dict):
+                raise ApiError("bad_request", "keys 每项要是 {frame, value}", {"field": "keys"})
+            f = _int(k, "frame", None, lo=0, hi=clip.dur)
+            v = _num(k, "value", None)
+            if f is None or v is None:
+                raise ApiError("bad_request", "关键帧缺 frame 或 value", {"field": "keys"})
+            pts.append([f, _check_range(path, v)])
+        pts.sort(key=lambda p: p[0])
+        clip.kf = dict(clip.kf or {})
+        clip.kf[path] = pts
+        ease = op.get("ease")
+        if ease is not None:
+            if ease not in ("linear", "in", "out", "inout"):
+                raise ApiError("unsupported", f"不认识的缓动：{ease}", {"field": "ease", "value": ease})
+            clip.kf_ease = ease
+        return
+    val = _num(op, "value", None)
+    if val is None:
+        raise ApiError("bad_request", "set_param 需要 value 或 keys", {"field": "value"})
+    setattr(clip, path, _check_range(path, val))
+
+
+def _apply_fx_stack(clip: Clip, stack) -> None:
+    if stack is None:
+        stack = []
+    if not isinstance(stack, list):
+        raise ApiError("bad_request", "fx_stack 要是数组", {"field": "fx_stack"})
+    codes = []
+    for item in stack:
+        c = fx_code(item if isinstance(item, str) else "")
+        if c and c not in codes:
+            codes.append(c)
+    clip.fx_stack = codes
+    clip.fx = codes[0] if codes else ""
+
+
+def _op_fx(project: Project, op: dict, ctx: dict) -> None:
+    clip, _t = _clip(project, op.get("clip_id"))
+    if "stack" in op:
+        _apply_fx_stack(clip, op.get("stack"))
+        return
+    add = op.get("add")
+    rem = op.get("remove")
+    if add is None and rem is None:
+        raise ApiError("bad_request", "fx 需要 stack 或 add / remove", {"field": "fx"})
+    stack = list(clip.fx_stack or ([clip.fx] if clip.fx else []))
+    if add is not None:
+        for name in ([add] if isinstance(add, str) else list(add)):
+            c = fx_code(str(name))
+            if c and c not in stack:
+                stack.append(c)
+    if rem is not None:
+        for name in ([rem] if isinstance(rem, str) else list(rem)):
+            c = fx_code(str(name))
+            while c in stack:
+                stack.remove(c)
+    _apply_fx_stack(clip, stack)
+
+
+OPS = {
+    "insert_media": _op_insert_media,
+    "remove_clip": _op_remove_clip,
+    "trim": _op_trim,
+    "move": _op_move,
+    "split": _op_split,
+    "set_attr": _op_set_attr,
+    "set_param": _op_set_param,
+    "fx": _op_fx,
+}
+
+
+# ---------------------------------------------------------------- 批量
+def _commit(project: Project, fresh: Project) -> None:
+    """把副本的字段盖回原对象（保住对象身份，不打散外部持有的引用）。"""
+    for f in dataclasses.fields(Project):
+        setattr(project, f.name, getattr(fresh, f.name))
+
+
+def apply_ops(project: Project, ops, *, dry_run: bool = False,
+              root=None, extra_roots=None, path: str = "") -> dict:
+    """校验并应用一批 ops；返回契约第 6 节那个形状的回包。
+
+    `dry_run=True` 时也真的在副本上跑一遍（否则算不出"总长 215→58 秒"），
+    只是最后不盖回原工程。
+    """
+    if not isinstance(ops, list) or not ops:
+        raise ApiError("bad_request", "ops 要是非空数组", {"field": "ops"})
+    if len(ops) > MAX_OPS:
+        raise ApiError("bad_request", f"一批最多 {MAX_OPS} 条，收到 {len(ops)}",
+                       {"field": "ops", "max": MAX_OPS})
+    root_p = Path(root) if root else Path.cwd()
+    roots = [root_p] + [Path(p) for p in (extra_roots or [])]
+    before_dur = int(project.duration)
+
+    fresh = copy.deepcopy(project)
+    ctx = {"root": root_p, "roots": roots, "created": [], "warnings": [],
+           "src_cache": {}, "i": 0}
+    for i, op in enumerate(ops):
+        ctx["i"] = i
+        if not isinstance(op, dict):
+            raise ApiError("bad_request", f"第 {i + 1} 条不是对象", {"op_index": i})
+        name = op.get("op")
+        fn = OPS.get(name) if isinstance(name, str) else None
+        if fn is None:
+            raise ApiError("unsupported", f"不认识的 op：{name}",
+                           {"op_index": i, "field": "op", "value": name,
+                            "allowed": sorted(OPS)})
+        try:
+            fn(fresh, op, ctx)
+        except ApiError as e:
+            e.detail.setdefault("op_index", i)
+            e.detail.setdefault("op", name)
+            raise
+
+    if not dry_run:
+        _commit(project, fresh)
+
+    state = state_summary(fresh, path)
+    return {
+        "ok": True,
+        "applied": len(ops),
+        "dry_run": bool(dry_run),
+        "committed": not dry_run,
+        "clips_created": ctx["created"],
+        "warnings": ctx["warnings"],
+        "duration": {"before": before_dur, "after": int(fresh.duration)},
+        "fps": int(fresh.fps),
+        "state": state,
+    }

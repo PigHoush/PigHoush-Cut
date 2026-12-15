@@ -788,6 +788,9 @@ class AiRunner(QObject):
         self._jobs[key] = flag
 
         def _run():
+            # v0.8.39：先出队再发结果信号。原来 finally 里 pop，主线程收到 finished
+            # 时工作线程可能还没 pop，is_running 仍为 True，立刻再点会被 start 拒
+            payload, err, was_cancelled = None, None, False
             try:
                 fn = HANDLERS[key]
                 sig = inspect.signature(fn)
@@ -796,13 +799,18 @@ class AiRunner(QObject):
                              flag, **keep)
                 if flag.get("stop"):
                     raise Cancelled()
-                self.finished.emit(key, payload or {})
             except Cancelled:
-                self.cancelled.emit(key)
+                was_cancelled = True
             except Exception as e:      # noqa: BLE001
-                self.failed.emit(key, f"{type(e).__name__}: {e}")
+                err = f"{type(e).__name__}: {e}"
             finally:
                 self._jobs.pop(key, None)
+            if was_cancelled:
+                self.cancelled.emit(key)
+            elif err is not None:
+                self.failed.emit(key, err)
+            else:
+                self.finished.emit(key, payload or {})
 
         threading.Thread(target=_run, name=f"ai-{key}", daemon=True).start()
         return True

@@ -63,6 +63,8 @@ tools/_*.txt
 !tools/_dl_whisper.py
 # v0.8.38：常驻用例 + 跑批退出兜底（runner 会往 PYTHONPATH 追加 _pigsites）
 !tools/_test_capsule_radius.py
+!tools/_test_otio_roundtrip.py
+!tools/_test_api_v1.py
 !tools/_pigsites/sitecustomize.py
 
 # ---------- 个人环境 ----------
