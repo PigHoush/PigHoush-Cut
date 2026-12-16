@@ -160,6 +160,14 @@ def clip_brief(clip: Clip) -> dict:
             # v0.8.53：转场时长也进摘要 —— agent 读 state 就能判断"这段有没有转场、
             # 多长"，不用再逐段 /v1/clip 拉全字段
             "xfade_dur": int(clip.xfade_dur or 0),
+            # v0.8.55：曲线变速与多机位在摘要里就该看得见 —— agent 判断
+            # "这段是不是变速曲线 / 有几个机位、现在第几个" 不必逐段拉全字段
+            "speed_pts": [round(float(v), 3) for v in (clip.speed_pts or [])],
+            "speed_pos": [round(float(v), 3) for v in (clip.speed_pos or [])],
+            "mc_live": bool(clip.is_multicam),
+            "mc_active": int(clip.mc_active()) if clip.is_multicam else -1,
+            "mc_angles": [str(a.get("name") or f"机位 {i + 1}")
+                          for i, a in enumerate(clip.mc_angles())],
             "muted": bool(clip.muted), "has_src": bool(clip.src)}
 
 

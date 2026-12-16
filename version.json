@@ -1,7 +1,7 @@
 {
-  "version": "v0.8.54",
+  "version": "v0.8.55",
   "date": "2026-12-16",
-  "notes": "v0.8.54 修一个会让 MCP 一键成片整条失败的解码坑：流水线壳拉子进程时用了 text=True 却没指定 encoding，Windows 上按 GBK 解码，而子进程那边 PYTHONIOENCODING=utf-8、报告里带中文，于是 UnicodeDecodeError 把 stdout 变成 None，pigcut_pipeline 一律报失败（父进程环境只要设了 PYTHONIOENCODING=utf-8 就必现，MCP 客户端大多会设）。现在两个调用点都显式 encoding=\"utf-8\", errors=\"replace\"；复测 _test_mcp 34/34、_test_api_v1 70/70 全绿。",
+  "notes": "v0.8.55 给 agent 补两条剪片缺口：switch_angle（多机位切机位，angle 序号或 name 机位名，复用界面的 SetMulticamAngle，只换 src/src_in，位置时长不动；不再需要硬写 src 把 angles 账算乱）与 speed_curve（曲线变速，pts 2~12 个速度值或 SPEED_PRESETS 预设名、可选 pos 横坐标，复用 SetSpeed；变速不改 dur，超素材长度只回 warning 并给出需要多少帧源素材）。/v1/state 摘要与干跑 diff 同步带上 mc_active / speed_pts / speed_pos，agent 看得到切到第几号机位、曲线形状变没变。新增 tools/_test_api_angles.py（55 项，含纯红/纯蓝切机位真渲量像素、灰阶素材反推源帧号），复测 _test_api_v1 70/70、_test_api_transition 46/46、_test_mcp 34/34；顺带修掉 docs/剪映对齐清单.md 里「烘 LUT 四类不支持关键帧」的过期表述。",
   "page": "https://github.com/PigHoush/PigHoush-Cut/releases",
-  "zip": "https://codeload.github.com/PigHoush/PigHoush-Cut/zip/refs/tags/v0.8.54"
+  "zip": "https://codeload.github.com/PigHoush/PigHoush-Cut/zip/refs/tags/v0.8.55"
 }

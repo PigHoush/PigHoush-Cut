@@ -2,6 +2,39 @@
 
 按版本倒序。每条都带实测数字，不做「已优化」这类空话。
 
+### v0.8.55 · 给 Agent 补切机位与曲线变速（2026-12-16）
+
+上一轮（v0.8.53）把 `transition` / `add_track` 打通后，agent 从空工程剪一支片只剩两处
+必须回界面：**切机位**与**变速曲线**。这两条不是"没做"，是"做了但 agent 用不了"。
+
+**切机位**：`state` 里读得到 `multicam.angles`，但没有任何 op 能改「当前第几号机位」——
+`set_attr` 的白名单（`_NUM`/`_BOOL`/`_STR`/`_DICT`）里没有 `multicam`，硬写 `src` 会让
+`src` 与实际生效的 `active` 错位。新增 `switch_angle`（`clip_id` + `angle` 序号 0 起，
+或 `name` 机位名），复用界面的 `SetMulticamAngle`：只换 `src` / `src_in`（带上该机位的
+时间码偏移 `off`），位置、时长、变换全不动；切到当前机位只回 warning。
+
+**变速曲线**：`set_attr` 只能写常量 `speed`，`SPEED_PRESETS` 四条曲线一条都用不了。
+新增 `speed_curve`（`pts` 2~12 个 0.1~10 的速度值，或 `preset` 预设名，可选 `pos`
+等长归一化横坐标），复用 `SetSpeed` 整条曲线一次撤销。**变速不改 `dur`** —— 只改这段
+吃掉多少源素材，所以快放过猛时按 `_src_frames()` 比一下，超了只回 warning 并给出需要
+的源帧数，不擅自改时长。
+
+**看得见**：`clip_brief` 补 `speed_pts` / `speed_pos` / `mc_live` / `mc_active` / `mc_angles`，
+`_DIFF_FIELDS` 与 `_clip_table()` 同步纳入，干跑 `changes` 能看出切到第几号机位、
+曲线形状变没变；`/v1/ops` 回包加 `angles` / `speed_curves`；MCP 说明书补【多机位】【变速】。
+
+**实测**（`tools\_test_api_angles.py`，55 项全绿）：
+- 纯红 / 纯蓝两路机位，切到 B 后成片第 10 帧 `RGB(0,0,252)`，切回 A `(250,0,0)`
+- 「每帧灰度 = 帧号 ×2」的素材，0.5x 平曲线后段内第 25 帧灰度 38.0 → 8.0，
+  对上源帧 25 → 12.5（limited range 换算后理论 39.6 / 10.5）—— 真的少吃了源素材
+- 干跑 `src` 红→蓝、`mc_active` 0→1 进 diff，总长不变、工程指纹不动
+- 10 条错误路径（整条 1.0x / 速度越界 / `pos` 长度不符 / 常量预设 / 非多机位片段 /
+  机位越界或不存在…）全按契约回 4xx，工程零改动
+
+回归：`_test_api_v1` 70/70、`_test_api_transition` 46/46、`_test_mcp` 34/34。
+顺带修掉 `docs\剪映对齐清单.md:121` 的过期表述（「烘 LUT 四类不支持关键帧」——
+v0.7.78 就补齐了，代码里 `_lut_kf_steps(..., "lut_curves"/"lut_wheels"/"lut_hsl7"/"lut_huesat")` 四个参数都在）。
+
 ### v0.8.54 · 修 MCP 一键成片在 UTF-8 环境下必崩（2026-12-16）
 
 v0.8.53 推上去之后跑了一遍全量 166 份，164 绿、2 红，两个红指向同一个洞。

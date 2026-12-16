@@ -47,6 +47,16 @@ video（V1）/ overlay（V2）/ caption（T1）/ voice（A1）/ bgm（A2）。
 下一段提前入画淡入，两段真重叠；`dur=0` 清掉。**别用 `set_attr` 写 `xfade`** ——
 那样只有淡出淡入、没有重叠，成片是一段暗场。
 
+【多机位】`state` 里 `mc_live=true` 的片段有几个机位（`mc_angles` 名字列表、
+`mc_active` 当前第几个）。切机位用 `switch_angle`（`clip_id` + `angle` 序号 0 起，
+或 `name` 机位名）：位置、时长、变换全不动，只换源素材与源入点。
+**别用 `set_attr` 写 `src`** —— src 与 multicam.active 会错位，工程就乱了。
+
+【变速】整段匀速用 `set_attr` 的 `speed`；要变速曲线（蒙太奇 / 英雄时刻 / 子弹时间 /
+跳接，或自定义）用 `speed_curve`：`pts`（2~12 个速度值 0.1~10）或 `preset` 名字，
+可选 `pos`（等长归一化横坐标）。变速**不改时长**，只改这段吃掉多少源素材；
+快放过猛会回 warning 告诉你需要多少帧源素材。
+
 【推荐流程】
 1. `pigcut_version` 确认连得上，顺便看 `features` 里有没有 `if_rev`。
 2. `pigcut_state` 看结构，**记下 `rev`**（工程指纹，10 位十六进制）。

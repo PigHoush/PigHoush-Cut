@@ -14,9 +14,10 @@ import dataclasses
 from pathlib import Path
 
 from ..io import probe
-from ..model.commands import plan_transition
-from ..model.project import (KIND_ORDER, Clip, Project, Track, XFADE_NAMES,
-                             insert_index, make_track)
+from ..model.commands import (SetMulticamAngle, SetSpeed, plan_transition)
+from ..model.project import (KIND_ORDER, SPEED_MAX, SPEED_MIN, SPEED_PRESETS,
+                             Clip, Project, Track, XFADE_NAMES, insert_index,
+                             make_track)
 from .schema import (ApiError, _BOOL, _DICT, _ENUM, _INT_FIELDS, _NUM, _STR,
                      FX_CODES, clip_full, fx_code, project_rev, state_summary)
 
@@ -576,6 +577,160 @@ def _op_transition(project: Project, op: dict, ctx: dict) -> None:
          "kind": kind if dur else "", "dur": int(dur), "shift": shift})
 
 
+def _op_switch_angle(project: Project, op: dict, ctx: dict) -> None:
+    """多机位切机位（v0.8.55）：换的是父片段的 src / src_in，位置时长不动。
+
+    和界面宫格点格子、检查器下拉走的是同一条 `SetMulticamAngle`：
+    `src` 换成目标机位素材，`src_in = 该机位 src_in + 时间码偏移 off`。
+    agent 以前只能看着 `multicam.angles` 干瞪眼 —— `set_attr` 没有 multicam 白名单，
+    写 `src` 又会把 angles 的账算乱。
+    """
+    clip, track = _clip(project, op.get("clip_id"))
+    if track.locked:
+        raise ApiError("validation_failed", f"{track.tag} 已锁定",
+                       {"field": "track", "value": track.tag})
+    if not clip.is_multicam:
+        raise ApiError("validation_failed",
+                       f"{clip.id} 不是多机位片段（没有 angles）",
+                       {"field": "clip_id", "value": clip.id})
+    angles = clip.mc_angles()
+    n = len(angles)
+    names = [str(a.get("name") or f"机位 {i + 1}") for i, a in enumerate(angles)]
+    idx = _int(op, "angle", None)
+    if idx is None:
+        key = str(op.get("name") or "").strip()
+        if not key:
+            raise ApiError("bad_request", "switch_angle 要给 angle（序号，0 起）或 name（机位名）",
+                           {"field": "angle", "angles": names})
+        # 名字 / 「机位 2」/ 从 1 起的序号，都认
+        for i, a in enumerate(angles):
+            if key == names[i] or key == str(i + 1):
+                idx = i
+                break
+        if idx is None:
+            raise ApiError("not_found", f"没有这个机位：{key}",
+                           {"field": "name", "value": key, "angles": names})
+    if idx < 0 or idx >= n:
+        raise ApiError("out_of_range", f"机位序号 {idx} 超出 0~{n - 1}",
+                       {"field": "angle", "value": idx, "count": n, "angles": names})
+    before = int(clip.mc_active())
+    if idx == before:
+        ctx["warnings"].append({"op_index": ctx["i"],
+                                "message": f"已经是机位「{names[idx]}」，未改动"})
+        ctx.setdefault("angles", []).append(
+            {"op_index": ctx["i"], "clip_id": clip.id, "from": before, "to": idx,
+             "name": names[idx], "changed": False})
+        return
+    src_before, src_in_before = str(clip.src or ""), int(clip.src_in or 0)
+    SetMulticamAngle(clip=clip, before=before, after=idx).do()
+    if not clip.src:
+        ctx["warnings"].append({"op_index": ctx["i"],
+                                "message": f"机位「{names[idx]}」没有素材路径，切过去是空画面"})
+    elif not Path(clip.src).exists():
+        ctx["warnings"].append({"op_index": ctx["i"],
+                                "message": f"机位「{names[idx]}」的素材不在盘上：{clip.src}"})
+    ctx.setdefault("angles", []).append(
+        {"op_index": ctx["i"], "clip_id": clip.id, "from": before, "to": idx,
+         "name": names[idx], "changed": True,
+         "src": str(clip.src or ""), "src_in": int(clip.src_in or 0),
+         "src_before": src_before, "src_in_before": src_in_before})
+
+
+# 变速曲线的点数量上限：界面上是 5 点预设 + 可拖，agent 给到 12 点足够，
+# 再多也没有一条曲线画不出来的形状
+_SPEED_POINTS_MAX = 12
+
+
+def _op_speed_curve(project: Project, op: dict, ctx: dict) -> None:
+    """曲线变速（v0.8.55）：写 `speed_pts` + 横坐标 `speed_pos`。
+
+    以前 agent 只能 `set_attr` 写 `speed`（整段匀速），曲线这条一直在界面上。
+    参数：`pts`（2~12 个速度值，0.1~10.0）或 `preset`（`SPEED_PRESETS` 里的名字）；
+    可选 `pos`（与 pts 等长的归一化横坐标 0~1，省略 = 等分）。
+
+    注意：变速**不改 `dur`** —— 片段时间轴长度不动，变的是"这段吃掉多少源素材"。
+    所以快放后可能超出素材长度，这里只报警告并给出需要的帧数，不擅自改时长。
+    """
+    clip, track = _clip(project, op.get("clip_id"))
+    if track.locked:
+        raise ApiError("validation_failed", f"{track.tag} 已锁定",
+                       {"field": "track", "value": track.tag})
+    raw = op.get("pts")
+    preset = str(op.get("preset") or "").strip()
+    if not raw and preset:
+        hit = next((p for p in SPEED_PRESETS if p[0] == preset), None)
+        if hit is None:
+            raise ApiError("not_found", f"没有这个变速预设：{preset}",
+                           {"field": "preset", "value": preset,
+                            "allowed": [p[0] for p in SPEED_PRESETS]})
+        if not hit[1]:
+            raise ApiError("unsupported",
+                           f"「{preset}」是常量速度 {hit[2]:g}x，用 set_attr 写 speed",
+                           {"field": "preset", "value": preset, "speed": hit[2]})
+        raw = list(hit[1])
+    if not isinstance(raw, list) or len(raw) < 2:
+        raise ApiError("bad_request", "speed_curve 要给 pts（至少 2 个速度值）或 preset",
+                       {"field": "pts"})
+    if len(raw) > _SPEED_POINTS_MAX:
+        raise ApiError("bad_request", f"pts 最多 {_SPEED_POINTS_MAX} 个点，收到 {len(raw)}",
+                       {"field": "pts", "max": _SPEED_POINTS_MAX})
+    pts = []
+    for v in raw:
+        if isinstance(v, bool) or not isinstance(v, (int, float)):
+            raise ApiError("bad_request", f"pts 里要是数字，收到 {type(v).__name__}",
+                           {"field": "pts", "value": v})
+        f = float(v)
+        if f < SPEED_MIN or f > SPEED_MAX:
+            raise ApiError("out_of_range",
+                           f"速度 {f:g} 超出 {SPEED_MIN:g}~{SPEED_MAX:g}",
+                           {"field": "pts", "value": f,
+                            "min": SPEED_MIN, "max": SPEED_MAX})
+        pts.append(f)
+    if all(abs(v - 1.0) < 1e-9 for v in pts):
+        raise ApiError("validation_failed",
+                       "整条曲线都是 1.0x，等于原速；要原速就清掉曲线（speed_pts=[]）",
+                       {"field": "pts"})
+    pos = op.get("pos") or []
+    if pos:
+        if not isinstance(pos, list) or len(pos) != len(pts):
+            raise ApiError("bad_request",
+                           f"pos 要与 pts 等长（{len(pts)} 个），收到 {len(pos) if isinstance(pos, list) else type(pos).__name__}",
+                           {"field": "pos"})
+        clean = []
+        for v in pos:
+            if isinstance(v, bool) or not isinstance(v, (int, float)):
+                raise ApiError("bad_request", f"pos 里要是数字，收到 {type(v).__name__}",
+                               {"field": "pos", "value": v})
+            f = float(v)
+            if f < 0 or f > 1:
+                raise ApiError("out_of_range", f"pos 要在 0~1 之间：{f:g}",
+                               {"field": "pos", "value": f})
+            clean.append(f)
+        pos = clean
+
+    before_pts = list(clip.speed_pts or [])
+    before_pos = list(clip.speed_pos or [])
+    cmd = SetSpeed(clip=clip, before_speed=float(clip.speed),
+                   before_pts=before_pts, after_speed=float(clip.speed),
+                   after_pts=pts, before_pos=before_pos, after_pos=pos)
+    cmd.do()
+    need = float(clip.src_frames_at(clip.dur))
+    avail = _src_frames(clip, int(project.fps), ctx)
+    if avail is not None and int(clip.src_in) + need > avail + 1:
+        ctx["warnings"].append({
+            "op_index": ctx["i"],
+            "message": f"曲线要吃掉 {need:.0f} 帧源素材，{clip.src_in}+{need:.0f} 超出 "
+                       f"{avail} 帧，段尾会提前没画面；建议缩短 dur 或降低速度"})
+    blocks = clip.speed_blocks()
+    ctx.setdefault("speed_curves", []).append(
+        {"op_index": ctx["i"], "clip_id": clip.id, "pts": pts,
+         "pos": list(clip.speed_pos or []), "from_pts": before_pts,
+         "from_pos": before_pos,
+         "avg": round(sum(blocks) / max(1, len(blocks)), 3),
+         "src_frames_needed": int(round(need)),
+         "src_frames_available": avail})
+
+
 # 允许 agent 造的轨道类型：调整层要同时铺一段片子，交给界面更省事
 _ADD_TRACK_KINDS = ("video", "overlay", "voice", "bgm", "caption")
 
@@ -625,6 +780,9 @@ OPS = {
     "add_text": _op_add_text,
     "transition": _op_transition,
     "add_track": _op_add_track,
+    # v0.8.55：多机位切机位 / 曲线变速 —— agent 剪片的两条真缺口
+    "switch_angle": _op_switch_angle,
+    "speed_curve": _op_speed_curve,
 }
 
 
@@ -647,7 +805,10 @@ _DIFF_FIELDS = ("tag", "start", "dur", "src_in", "name", "src",
                 # 几何也进 diff：`set_attr` 改缩放 / 位置 / 旋转 / 不透明度 / 翻转
                 # 以前干跑 changes 是空的（实测画中画写完 applied=2、changed=[]），
                 # agent 只能凭回执"相信"自己改对了，看不出从多少变成了多少
-                "x", "y", "scale", "rot", "opacity", "flip_h", "flip_v")
+                "x", "y", "scale", "rot", "opacity", "flip_h", "flip_v",
+                # v0.8.55：切机位改的是 src/src_in（上面已有），但"现在第几号机位"
+                # 不在字段里，干跑只看到 src 变了对不齐；曲线变速同理，pts 才是本体
+                "mc_active", "speed_pts", "speed_pos")
 _DIFF_CAP = 200          # 单类清单最多列这么多条，剩下的只给数量
 
 
@@ -669,6 +830,10 @@ def _clip_table(project: Project) -> dict:
                 "scale": round(float(c.scale), 4), "rot": round(float(c.rot), 3),
                 "opacity": round(float(c.opacity), 3),
                 "flip_h": bool(c.flip_h), "flip_v": bool(c.flip_v),
+                # v0.8.55：机位号与曲线控制点（列表按元组比，diff 里能看出形状变了）
+                "mc_active": int(c.mc_active()) if c.is_multicam else -1,
+                "speed_pts": [round(float(v), 4) for v in (c.speed_pts or [])],
+                "speed_pos": [round(float(v), 4) for v in (c.speed_pos or [])],
             }
     return out
 
@@ -764,6 +929,9 @@ def apply_ops(project: Project, ops, *, dry_run: bool = False,
         # v0.8.53：add_track / transition 这两个 op 不产片段，靠这两个键回执
         "tracks_created": ctx.get("tracks", []),
         "transitions": ctx.get("transitions", []),
+        # v0.8.55：切机位 / 曲线变速的回执（干跑也回，agent 能先看切到哪、均速多少）
+        "angles": ctx.get("angles", []),
+        "speed_curves": ctx.get("speed_curves", []),
         "warnings": ctx["warnings"],
         "duration": {"before": before_dur, "after": int(fresh.duration)},
         "fps": int(fresh.fps),
