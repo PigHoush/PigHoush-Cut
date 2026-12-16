@@ -2,6 +2,35 @@
 
 按版本倒序。每条都带实测数字，不做「已优化」这类空话。
 
+### v0.8.54 · 修 MCP 一键成片在 UTF-8 环境下必崩（2026-12-16）
+
+v0.8.53 推上去之后跑了一遍全量 166 份，164 绿、2 红，两个红指向同一个洞。
+
+**现象**：`pigcut_pipeline`（MCP 的一键成片）回 `isError`，`stages` 空、出片文件不存在；
+`_test_api_v1` 的 `--run-plan` 端到端那条抛
+`TypeError: argument of type 'NoneType' is not iterable`。两边 stderr 都是
+`UnicodeDecodeError: 'gbk' codec can't decode byte 0xaf`。
+
+**真因**：`subprocess.run(..., text=True)` 没给 `encoding`，Windows 上就按系统 locale
+（GBK）解码子进程输出；而这两处拉的是**自家 python 子进程**，父环境里
+`PYTHONIOENCODING=utf-8`（MCP 客户端、UTF-8 终端、我们的回归脚本都会设），
+子进程按 UTF-8 打报告，报告里有中文路径和中文说明 → 解码炸 → `stdout` 变 `None`
+→ 流水线壳判失败、测试那条 `in None` 直接抛异常。
+
+这不是测试挑刺：**只要 MCP 客户端把 `PYTHONIOENCODING` 设成 utf-8，一键成片就必然不可用**。
+上一轮 166 全绿只是因为那一趟子进程恰好只输出了 ASCII，没踩到解码点。
+
+**改法**（两处，都不改语义）：
+
+- `app\api\mcp.py`：`pigcut_pipeline` 的 `subprocess.run` 补
+  `encoding="utf-8", errors="replace"`
+- `tools\_test_api_v1.py`：`--run-plan` 端到端那条同理
+- 顺手排查了全工程的 `sys.executable` 调用点：只有 mcp.py 这两处拉自家 python 子进程，
+  `update.py` 的 `Popen` 不抓输出（`console=False` 直连），不受影响
+
+**验收**：`py_compile` exit=0；`_test_api_v1` **70/70**、`_test_mcp` **34/34**
+（含流水线三段：`ok=true`、出片在、报告带工程路径）。
+
 ### v0.8.53 · 给 Agent 补两条 op：真转场与加轨（2026-12-16）
 
 上一轮做了个接管演练：一个只会 HTTP 的「agent」从空工程剪出一支 7 秒 1080p 片

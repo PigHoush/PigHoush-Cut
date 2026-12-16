@@ -431,7 +431,9 @@ def test_http():
     env = dict(**__import__("os").environ)
     env["PYTHONPATH"] = str(ROOT)
     cp = subprocess.run([sys.executable, "-m", "app.main", "--run-plan", str(plan)],
-                        cwd=str(ROOT), capture_output=True, text=True, timeout=120, env=env)
+                        cwd=str(ROOT), capture_output=True, text=True,
+                        encoding="utf-8", errors="replace",
+                        timeout=120, env=env)
     ok = cp.returncode == 0 and '"applied": 1' in cp.stdout
     check("--run-plan 干跑返回 0 且回 applied=1", ok,
           (cp.returncode, (cp.stdout or cp.stderr)[-300:]))

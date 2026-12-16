@@ -255,6 +255,7 @@ def _pipeline_tool(args: dict) -> dict:
     try:
         r = subprocess.run([sys.executable, "-m", "app.main", "--pipeline", str(plan_file)],
                            cwd=str(ROOT), env=env, capture_output=True, text=True,
+                           encoding="utf-8", errors="replace",
                            timeout=timeout, creationflags=0x08000000)
     except subprocess.TimeoutExpired:
         return {"content": [{"type": "text",

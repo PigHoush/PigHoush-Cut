@@ -1,7 +1,7 @@
 {
-  "version": "v0.8.53",
+  "version": "v0.8.54",
   "date": "2026-12-16",
-  "notes": "v0.8.53 给 Agent 补两条剪片 op：transition（真叠化——本段尾部淡出、下一段提前入画，两段真重叠，dur=0 清掉；以前只能用 set_attr 写 xfade，成片是淡到黑再淡起）与 add_track（加 video/overlay/voice/bgm/caption 轨，画中画轨落在主视频上面）。顺带修掉交叉溶解一直掉 25% 亮度的老毛病（老段与新段各做一次 alpha 淡变，叠下来中点只有 0.5B+0.25A），界面上的叠化一起变正常；再让干跑 diff 能看见 xfade / xfade_dur / fade_in / fade_out 与几何七项（x / y / scale / rot / opacity / flip_h / flip_v —— 画中画那批 set_attr 以前回 applied=2 却 changed=[]，agent 看不见自己改了什么），state 的片段摘要补 xfade_dur，add_text 的 align 收中文别名（左/中/右 落盘成 left/center/right），MCP 说明书写明转场用法。",
+  "notes": "v0.8.54 修一个会让 MCP 一键成片整条失败的解码坑：流水线壳拉子进程时用了 text=True 却没指定 encoding，Windows 上按 GBK 解码，而子进程那边 PYTHONIOENCODING=utf-8、报告里带中文，于是 UnicodeDecodeError 把 stdout 变成 None，pigcut_pipeline 一律报失败（父进程环境只要设了 PYTHONIOENCODING=utf-8 就必现，MCP 客户端大多会设）。现在两个调用点都显式 encoding=\"utf-8\", errors=\"replace\"；复测 _test_mcp 34/34、_test_api_v1 70/70 全绿。",
   "page": "https://github.com/PigHoush/PigHoush-Cut/releases",
-  "zip": "https://codeload.github.com/PigHoush/PigHoush-Cut/zip/refs/tags/v0.8.53"
+  "zip": "https://codeload.github.com/PigHoush/PigHoush-Cut/zip/refs/tags/v0.8.54"
 }
