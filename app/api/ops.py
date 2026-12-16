@@ -331,13 +331,18 @@ def _op_set_attr(project: Project, op: dict, ctx: dict) -> None:
     if not isinstance(attrs, dict) or not attrs:
         raise ApiError("bad_request", "set_attr 需要非空 attrs 对象", {"field": "attrs"})
     for key, val in attrs.items():
-        if key in _NUM:
+        # `xfade_dur` 只在 `_INT_FIELDS` 里、不在 `_NUM`（它不是关键帧参数），
+        # 老代码只认 `_NUM` 就会把「写转场时长」判成 unsupported —— v0.8.50 修补。
+        if key in _NUM or key in _INT_FIELDS:
             if isinstance(val, bool) or not isinstance(val, (int, float)):
                 raise ApiError("bad_request", f"{key} 要是数字", {"field": key, "value": val})
             if key in _INT_FIELDS:
                 if float(val) != int(val):
                     raise ApiError("bad_request", f"{key} 是整数（帧/像素）",
                                    {"field": key, "value": val})
+                if key not in _NUM and int(val) < 0:
+                    raise ApiError("out_of_range", f"{key} 不能是负数",
+                                   {"field": key, "value": val, "min": 0})
                 setattr(clip, key, int(val))
             else:
                 setattr(clip, key, _check_range(key, float(val)))

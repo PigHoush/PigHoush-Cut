@@ -26,8 +26,9 @@ plan.json 形状：
     }
 
 五段：build（导入 → V1/A1）→ transcribe（逐素材转写）→ cut（按静音剪切 + 可选场景切点）
-→ caption（字幕入 T1）→ render（出片）。全程无界面，但**所有改动仍然走 ops.apply_ops**
-（整批校验、一条不过整批拒绝），所以流水线自己不做"改一半"的脏写。
+→ assembly（跨素材转场 / 首尾淡入淡出 / 统一微调）→ caption（字幕入 T1）→ render（出片）。
+全程无界面，但**所有改动仍然走 ops.apply_ops**（整批校验、一条不过整批拒绝），
+所以流水线自己不做"改一半"的脏写。
 """
 from __future__ import annotations
 
@@ -36,18 +37,30 @@ from pathlib import Path
 
 from ..io import otio, probe
 from ..model.media import MediaItem
-from ..model.project import empty_project
+from ..model.project import XFADE_NAMES, empty_project
 from . import analysis as analysis_mod
 from .ops import apply_ops
 from .schema import ApiError
 
-STAGES = ("build", "transcribe", "cut", "caption", "render")
+STAGES = ("build", "transcribe", "cut", "assembly", "caption", "render")
+
+# 拼装的调色预设：全片统一、幅度刻意做小（±6 色温、饱和度 1.03~1.06），
+# 目的是"几条素材接在一起不像拼的"，不是"给片子上滤镜"。
+ASSEMBLY_GRADES = {
+    "off": {},
+    "neutral": {"contrast": 1.04, "saturation": 1.05},
+    "warm": {"temp": 6.0, "contrast": 1.04, "saturation": 1.06},
+    "cool": {"temp": -6.0, "contrast": 1.05, "saturation": 1.03},
+}
 
 DEFAULT_OPTIONS = {
     "transcript": {},
     "cut":        {"silence": True, "pad_s": 0.08, "min_s": 0.35,
                    "noise_db": "auto", "noise_margin_db": 8,
                    "scenes": False, "threshold": 0.3},
+    "assembly": {"enabled": True, "fade": {"in": 0.5, "out": 0.6},
+                 "xfade": {"kind": "dissolve", "dur": 0.4, "max_ratio": 0.2},
+                 "grade": "off", "audio_fade": 0.12},
     "caption": {"enabled": True, "max_chars": 18, "min_frames": 8,
                 "style": {"size": 56, "color": "#FFFFFF", "outline": 2,
                           "outline_color": "#000000", "align": "center"}},
@@ -235,6 +248,117 @@ def _silence_spans(metas, fps: int, c_opts: dict, work: Path, report) -> list:
             if b_f - a_f >= 1:
                 spans.append((a_f, b_f))
     return _merge(spans)
+
+
+def _assembly_ops(proj, a_opts: dict, fps: int, report) -> tuple:
+    """拼装：跨素材接点插转场、首尾淡入淡出、全片统一微调。返回 (ops, info)。
+
+    只在「不同素材贴齐」的接点插转场。同一个素材被静音切出来的接点不能让画面溶解：
+    前后是同一场景的连续两拍，一溶解就是「画面糊了一下」，比硬切更假。
+    相邻片段之间有空隙也不插——那种接点要的是黑场，不是溶解，别替用户猜。
+
+    转场时长三重夹：设定值、相邻片段各自 `max_ratio`（默认 20%）。短片段（3 帧花字）
+    扛不住 10 帧溶解，夹不住就跳过这一次，宁可硬切。
+    """
+    v1 = proj.track_by_tag("V1")
+    clips = sorted(list(v1.clips), key=lambda c: c.start) if v1 else []
+    info = {"clips": len(clips), "xfade": 0, "xfade_skipped": 0,
+            "fade_in": 0, "fade_out": 0, "grade": "off", "audio_fade": 0}
+    ops: list = []
+    if not clips:
+        return ops, info
+    note = report.append if report is not None else (lambda *_a: None)
+
+    def _clamp(fr: int, dur: int) -> int:
+        """淡变不超过片段的三分之一，否则整段就没了。"""
+        if dur <= 0:
+            return 0
+        return max(0, min(int(fr), max(1, int(dur) // 3)))
+
+    # a) 首尾淡入淡出（黑场起、黑场落，成片才有「起落」）
+    fade = a_opts.get("fade") or {}
+    fin = _clamp(_frames(max(0.0, float(fade.get("in", 0.0))), fps), clips[0].dur)
+    fout = _clamp(_frames(max(0.0, float(fade.get("out", 0.0))), fps), clips[-1].dur)
+    if fin:
+        ops.append({"op": "set_attr", "clip_id": int(clips[0].id),
+                    "attrs": {"fade_in": int(fin)}})
+        info["fade_in"] = fin
+        note(f"开场淡入 {fin} 帧（{fin / fps:.2f}s）")
+    if fout:
+        ops.append({"op": "set_attr", "clip_id": int(clips[-1].id),
+                    "attrs": {"fade_out": int(fout)}})
+        info["fade_out"] = fout
+        note(f"收尾淡出 {fout} 帧（{fout / fps:.2f}s）")
+
+    # b) 跨素材转场
+    xf = a_opts.get("xfade") or {}
+    kind = str(xf.get("kind") or "").strip()
+    if kind:
+        if kind not in XFADE_NAMES:
+            raise ApiError("unsupported", f"转场不认识：{kind}",
+                           {"field": "assembly.xfade.kind", "value": kind,
+                            "allowed": sorted(XFADE_NAMES)})
+        base = max(2, _frames(float(xf.get("dur", 0.4)), fps))
+        ratio = min(0.5, max(0.05, float(xf.get("max_ratio", 0.2))))
+        for prev, cur in zip(clips, clips[1:]):
+            if prev.src == cur.src or int(prev.end) != int(cur.start):
+                info["xfade_skipped"] += 1
+                continue
+            d = min(base, int(cur.dur * ratio), int(prev.dur * ratio))
+            if d < 2:
+                info["xfade_skipped"] += 1
+                continue
+            ops.append({"op": "set_attr", "clip_id": int(cur.id),
+                        "attrs": {"xfade": kind, "xfade_dur": int(d)}})
+            info["xfade"] += 1
+        if info["xfade"]:
+            note(f"跨素材接点插{XFADE_NAMES[kind]} {info['xfade']} 处"
+                          f"（每次 ≤{base} 帧且 ≤ 相邻片段 {int(ratio * 100)}%，"
+                          f"跳过 {info['xfade_skipped']} 处）")
+
+    # c) 全片统一微调（幅度刻意小，只为「不像拼的」）
+    g = str(a_opts.get("grade") or "off").strip().lower()
+    if g not in ASSEMBLY_GRADES:
+        raise ApiError("unsupported", f"调色预设不认识：{g}",
+                       {"field": "assembly.grade", "value": g,
+                        "allowed": sorted(ASSEMBLY_GRADES)})
+    attrs = ASSEMBLY_GRADES[g]
+    if attrs:
+        for c in clips:
+            ops.append({"op": "set_attr", "clip_id": int(c.id), "attrs": dict(attrs)})
+        info["grade"] = g
+        note("全片统一微调 " + g + "：" +
+                      ", ".join(f"{k}={v}" for k, v in attrs.items()))
+
+    # d) 音频首尾淡变，切掉起播/收尾那一下爆音
+    af = _frames(max(0.0, float(a_opts.get("audio_fade", 0.0))), fps)
+    a1 = proj.track_by_tag("A1")
+    aclips = sorted(list(a1.clips), key=lambda c: c.start) if a1 else []
+    if af and aclips:
+        fi = _clamp(af, aclips[0].dur)
+        fo = _clamp(max(af, _frames(0.16, fps)), aclips[-1].dur)
+        if len(aclips) == 1:
+            one = {}
+            if fi:
+                one["fade_in"] = int(fi)
+            if fo:
+                one["fade_out"] = int(fo)
+            if one:
+                ops.append({"op": "set_attr", "clip_id": int(aclips[0].id),
+                            "attrs": one})
+                info["audio_fade"] = 1
+        else:
+            if fi:
+                ops.append({"op": "set_attr", "clip_id": int(aclips[0].id),
+                            "attrs": {"fade_in": int(fi)}})
+            if fo:
+                ops.append({"op": "set_attr", "clip_id": int(aclips[-1].id),
+                            "attrs": {"fade_out": int(fo)}})
+            info["audio_fade"] = (1 if fi else 0) + (1 if fo else 0)
+        if info["audio_fade"]:
+            note(f"音频首尾淡变 {max(fi, fo)} 帧（防爆音）")
+
+    return ops, info
 
 
 def _rebuild_ops(proj, keep, report) -> list:
@@ -517,6 +641,18 @@ def run(plan: dict, *, root, work=None, dry_run: bool = False,
     stages["cut"] = {"ms": _ms(t0), "cuts": len(cuts),
                      "before": before, "after": int(proj.duration),
                      "removed": before - int(proj.duration)}
+
+    # 3.5) assembly：拼装设计（转场 / 首尾淡变 / 统一微调）
+    t0 = time.perf_counter()
+    if opts["assembly"].get("enabled", True):
+        asm_ops, asm_info = _assembly_ops(proj, opts["assembly"], fps, notes)
+        if asm_ops:
+            _tick(report, 58, f"拼装 {len(asm_ops)} 项")
+            apply_ops(proj, asm_ops, root=root, extra_roots=roots, max_ops=10 ** 6)
+        stages["assembly"] = {"ms": _ms(t0), **asm_info}
+    else:
+        notes.append("options.assembly.enabled=false：不做转场 / 淡入淡出 / 调色")
+        stages["assembly"] = {"ms": _ms(t0), "clips": 0}
 
     # 4) caption
     t0 = time.perf_counter()

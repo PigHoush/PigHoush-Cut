@@ -321,6 +321,7 @@ MCP 壳是纯代理，自己不建窗、不抢工程：它读 `runtime\cache\api
     "transcript": {"enabled": true, "language": "zh"},
     "cut": {"silence": true, "pad_s": 0.12, "min_s": 0.35, "noise_db": "auto",
             "noise_margin_db": 8, "scenes": false},
+    "assembly": {"xfade": {"kind": "dissolve", "dur": 0.4}, "grade": "warm"},
     "caption": {"enabled": true, "max_chars": 16},
     "render": {"enabled": true, "profile": "h264", "out_dir": "runtime\\exports", "name": "第12集粗剪"}
   }
@@ -334,6 +335,8 @@ python -m app.main --pipeline runtime\cache\plan.json
 ```
 
 `cut.noise_db` 不写就是 `auto`：按素材底噪自动定静音阈值（`min(底噪+noise_margin_db, 说话电平-6)` 夹在 -50~-18）。这一步不是锦上添花——把口播整体压到 -30 dB 的素材，写死 `-32` 会把整条 11.4 s 判成静音、人声全剪掉；auto 只切停顿（实测 5.18 s，真值 4.9 s）。想复现老行为显式传 `"noise_db": -32`。剪不动的例外：人声与背景信噪比低于约 8 dB（响 BGM）时检不到停顿，宁可整段留。
+
+`assembly` 是 v0.8.50 的拼装层：不同素材**贴齐**的接点自动插交叉溶解（≤0.4s 且 ≤ 相邻片段 20%），首尾自动淡入淡出，`grade` 可选 `neutral/warm/cool` 统一微调。同一素材被静音切出来的接点不插转场——那是同场景连续两拍，溶解反而假；有缝的接点也不插。回包 `stages.assembly` 里有 `xfade` / `xfade_skipped` 可核对。
 
 它起独立子进程，与 `--api` 不抢同一个工程，跑完在报告里给新工程路径、剪前后时长、字幕条数、成片路径。`options.render.enabled=false` 就只出工程不出片。
 
@@ -376,10 +379,11 @@ python -m app.main --pipeline runtime\cache\plan.json
 
 - 接口没有删轨、没有改工程级 fps / 画布（那是有副作用的操作，留给 GUI）。
 - `pigcut_frame` 限流 1 次/秒，批量看画面要自己排队。
+- 拼装层只做结构（转场 / 淡变 / 统一微调）：没有 BGM 配乐、不按景别挑转场、不逐镜头调色。
 - 流水线的剪切策略只有静音切和场景切两种，不做语义理解；静音阈值默认自适应，但人声与背景信噪比低于约 8 dB 时剪不动（会整段保留）。
 - 转写只能用本地 whisper（`runtime\models\whisper\medium`），不联网。
 - 批次账本只记内存，服务重启后历史清零（工程文件本身不受影响）。
 
 ---
 
-**改动记录**：v0.8.46 新增本文；2026-12-16 v0.8.48 补 `words=1` 与字幕切块口径（§2 第 5 步后）；2026-12-16 v0.8.47 取消会清半成品（§5 取消段）；2026-12-16 v0.8.49 静音阈值改自适应（§7 参数、§10 限制）；2026-12-16 补第 5 步的实测样例（`POST /v1/render` 真出片、job 轮询、SSE 完整进度序列、DELETE 取消）。文中所有回包都是在 `runtime\cache\doc_demo\demo.otio`（`projects\存读演示.otio` 的副本）上起 `--api --port 8799` 实跑抓的。
+**改动记录**：v0.8.46 新增本文；2026-12-16 v0.8.48 补 `words=1` 与字幕切块口径（§2 第 5 步后）；2026-12-16 v0.8.47 取消会清半成品（§5 取消段）；2026-12-16 v0.8.50 加拼装层（§7 参数、§10 限制）；2026-12-16 v0.8.49 静音阈值改自适应（§7 参数、§10 限制）；2026-12-16 补第 5 步的实测样例（`POST /v1/render` 真出片、job 轮询、SSE 完整进度序列、DELETE 取消）。文中所有回包都是在 `runtime\cache\doc_demo\demo.otio`（`projects\存读演示.otio` 的副本）上起 `--api --port 8799` 实跑抓的。
