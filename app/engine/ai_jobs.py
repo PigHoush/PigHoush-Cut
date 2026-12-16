@@ -377,6 +377,90 @@ def segments_to_clips(segs: list[dict], fps: int = 25, track: str = "caption",
 
 
 # ---------------------------------------------------------------- 静音 / 水词
+def noise_floor(wav: Path) -> dict:
+    """量素材底噪：按 0.1 s 一窗取 RMS + Peak，用一维 2-means 分出「非说话窗 / 说话窗」，
+    低簇的**峰值中位数**当底噪，高簇的 RMS 中位数当说话电平。
+
+    为什么要量：`silencedetect` 的阈值写死 -32 dB，碰上小音量录音会把整条人声都算成
+    「静音」（一刀全剪），碰上响 BGM 又检不到停顿。底噪是素材自己的属性，得先量。
+
+    为什么看 Peak 而不是 RMS：`silencedetect` 判的是窗内幅度是否低于阈值，实测对一个
+    底噪 -48.6 dB（RMS）的素材，-39 dB 只检到 0.5 s、-32 dB 却能检满 4.8 s —— 决定检出
+    的是峰而不是均值。所以阈值取在底噪峰值之上。
+    返回 `{"floor_db", "speech_db", "windows", "split_db"}`。
+    """
+    cmd = [ff(), "-v", "info", "-nostats", "-i", str(wav), "-af",
+           "asetnsamples=n=1600:p=0,astats=metadata=1:reset=1,ametadata=print",
+           "-f", "null", "-"]
+    r = _run(cmd, capture_output=True, text=True)
+    err = r.stderr or ""
+
+    def _nums(key):
+        # 纯静音窗 ffmpeg 打的是 -inf / nan，必须当成极低值接住：
+        # 直接丢掉会把「最安静的那几窗」从统计里摘掉，底噪就量高了。
+        out = []
+        for x in re.findall(rf"Overall\.{key}=(-?inf|-?nan|-?\d+(?:\.\d+)?)", err):
+            x = x.strip()
+            if x in ("-inf", "inf", "nan", "-nan"):
+                out.append(-120.0)
+            else:
+                out.append(float(x))
+        return out
+
+    rms = _nums("RMS_level")
+    peak = _nums("Peak_level")
+    n = min(len(rms), len(peak))
+    if n == 0:
+        return {"floor_db": -70.0, "speech_db": -20.0, "windows": 0, "split_db": None}
+    rms, peak = rms[:n], peak[:n]
+    order = sorted(range(n), key=lambda i: rms[i])
+    if n < 8:
+        return {"floor_db": round(max(peak[i] for i in order[:max(1, n // 2)]), 1),
+                "speech_db": round(max(rms), 1), "windows": n, "split_db": None}
+    # 在 RMS 上分两簇（初始化取 10% / 90% 分位）
+    cl = rms[order[int(n * 0.1)]]
+    ch = rms[order[min(n - 1, int(n * 0.9))]]
+    for _ in range(20):
+        mid = (cl + ch) / 2.0
+        low = [i for i in range(n) if rms[i] <= mid]
+        high = [i for i in range(n) if rms[i] > mid]
+        if not low or not high:
+            break
+        nl = sum(rms[i] for i in low) / len(low)
+        nh = sum(rms[i] for i in high) / len(high)
+        if abs(nl - cl) < 0.01 and abs(nh - ch) < 0.01:
+            cl, ch = nl, nh
+            break
+        cl, ch = nl, nh
+    mid = (cl + ch) / 2.0
+    low = [i for i in range(n) if rms[i] <= mid]
+    high = [i for i in range(n) if rms[i] > mid] or low
+    def _median(xs):
+        xs = sorted(xs)
+        m = len(xs) // 2
+        return xs[m] if len(xs) % 2 else (xs[m - 1] + xs[m]) / 2.0
+    floor = max(-90.0, _median([peak[i] for i in low]))   # 全数字静音时别报 -120
+    return {"floor_db": round(floor, 1),
+            "speech_db": round(_median([rms[i] for i in high]), 1),
+            "windows": n, "split_db": round(mid, 1)}
+
+
+def auto_noise_db(wav: Path, margin: float = 8.0, guard: float = 6.0,
+                  lo: float = -50.0, hi: float = -18.0) -> dict:
+    """静音阈值 = 底噪峰值 + `margin`，但必须比说话电平低 `guard` dB，夹在 [lo, hi]。
+
+    两条约束缺一不可：只抬 margin，响 BGM 会把阈值抬到人声之上、整条全剪；
+    只看说话电平，安静素材又切不干净停顿。
+    """
+    d = noise_floor(wav)
+    by_floor = d["floor_db"] + float(margin)
+    by_speech = d["speech_db"] - float(guard)
+    db = max(lo, min(hi, min(by_floor, by_speech)))
+    d.update(noise_db=int(round(db)), margin=float(margin), guard=float(guard),
+             by_floor=round(by_floor, 1), by_speech=round(by_speech, 1))
+    return d
+
+
 def detect_silence(wav: Path, noise_db: int = -32, min_s: float = 0.35) -> list[tuple]:
     cmd = [ff(), "-v", "info", "-i", str(wav), "-af",
            f"silencedetect=noise={noise_db}dB:d={min_s}", "-f", "null", "-"]

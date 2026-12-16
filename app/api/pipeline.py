@@ -15,7 +15,8 @@ plan.json 形状：
       "options": {
         "transcript": {"model": null, "language": "zh", "device": "cpu"},
         "cut":        {"silence": true, "pad_s": 0.08, "min_s": 0.35,
-                       "noise_db": -32, "scenes": false, "threshold": 0.3},
+                       "noise_db": "auto", "noise_margin_db": 8,
+                       "scenes": false, "threshold": 0.3},
         "caption":    {"enabled": true, "max_chars": 18, "min_frames": 8,
                        "style": {"size": 56, "color": "#FFFFFF", "outline": 2,
                                   "outline_color": "#000000", "align": "center"}},
@@ -44,8 +45,9 @@ STAGES = ("build", "transcribe", "cut", "caption", "render")
 
 DEFAULT_OPTIONS = {
     "transcript": {},
-    "cut": {"silence": True, "pad_s": 0.08, "min_s": 0.35, "noise_db": -32,
-            "scenes": False, "threshold": 0.3},
+    "cut":        {"silence": True, "pad_s": 0.08, "min_s": 0.35,
+                   "noise_db": "auto", "noise_margin_db": 8,
+                   "scenes": False, "threshold": 0.3},
     "caption": {"enabled": True, "max_chars": 18, "min_frames": 8,
                 "style": {"size": 56, "color": "#FFFFFF", "outline": 2,
                           "outline_color": "#000000", "align": "center"}},
@@ -209,6 +211,9 @@ def _silence_spans(metas, fps: int, c_opts: dict, work: Path, report) -> list:
     """各素材的静音段 → 时间轴帧区间（已按 pad_s 收边）。"""
     pad = max(0.0, float(c_opts.get("pad_s", 0.08)))
     pad_f = _frames(pad, fps)
+    raw_db = c_opts.get("noise_db", "auto")
+    auto = raw_db is None or str(raw_db).strip().lower() in ("auto", "", "none")
+    margin = float(c_opts.get("noise_margin_db", 8.0))
     spans = []
     todo = [m for m in metas
             if m["kind"] == "audio" or (m["kind"] == "video" and m["has_audio"])]
@@ -217,9 +222,13 @@ def _silence_spans(metas, fps: int, c_opts: dict, work: Path, report) -> list:
         _tick(report, 42 + 8 * (i + 1) / n, f"找静音 {m['name']}")
         d = analysis_mod.run(
             "silence", fps=fps, src=m["path"],
-            params={"noise_db": int(c_opts.get("noise_db", -32)),
+            params={"noise_db": "auto" if auto else int(raw_db),
+                    "noise_margin_db": margin,
                     "min_s": float(c_opts.get("min_s", 0.35))},
             work=work / "wav")
+        if auto and report is not None:
+            report.append(f"静音阈值 {m['name']}：底噪 {d.get('floor_db')} dB "
+                          f"→ 阈值 {d.get('noise_db')} dB（+{int(margin)}）")
         for a, b in (d.get("spans") or []):
             a_f = m["at"] + _frames(a, fps) + pad_f
             b_f = m["at"] + _frames(b, fps) - pad_f

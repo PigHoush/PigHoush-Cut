@@ -108,8 +108,23 @@ def run(kind: str, *, project=None, fps: int = 25, src: str | None = None,
                 "words": want_words}
 
     # silence
-    spans = ai_jobs.detect_silence(wav,
-                                   noise_db=int(p.get("noise_db", -32)),
+    raw_db = p.get("noise_db", -32)
+    auto = raw_db is None or str(raw_db).strip().lower() in ("auto", "", "none")
+    info = {}
+    if auto:
+        # 阈值跟着素材底噪走：min(底噪峰值 + margin, 说话电平 - guard)，夹在 -50 ~ -18（v0.8.49）
+        info = ai_jobs.auto_noise_db(wav, margin=float(p.get("noise_margin_db", 8.0)))
+        noise_db = int(info["noise_db"])
+    else:
+        noise_db = int(raw_db)
+    spans = ai_jobs.detect_silence(wav, noise_db=noise_db,
                                    min_s=float(p.get("min_s", 0.35)))
     out = [[round(float(a), 3), round(float(b), 3)] for a, b in spans]
-    return {"kind": kind, "spans": out, "count": len(out)}
+    res = {"kind": kind, "spans": out, "count": len(out), "noise_db": noise_db,
+           "noise_auto": bool(auto)}
+    if auto:
+        res["floor_db"] = info.get("floor_db")
+        res["speech_db"] = info.get("speech_db")
+        res["margin"] = info.get("margin")
+        res["windows"] = info.get("windows")
+    return res

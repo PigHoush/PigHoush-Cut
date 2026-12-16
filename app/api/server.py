@@ -38,7 +38,8 @@ SSE_MAX_S = 1800.0        # 单条进度流最长挂多久，超时就发 end �
 
 # 能力清单（`/v1/version` 里回）：客户端据此判"这个版本能不能用 if_rev / 看 changes"，
 # 不用靠文档猜。只增不删。
-FEATURES = ("rev", "ops_diff", "if_rev", "batch_undo", "sse", "analysis_words")
+FEATURES = ("rev", "ops_diff", "if_rev", "batch_undo", "sse", "analysis_words",
+            "silence_auto")
 
 MAX_BODY = 4 * 1024 * 1024        # 4 MB
 BAK_KEEP = 5
@@ -743,7 +744,10 @@ class ApiServer:
             src = str(p)
         params = {
             "threshold": self._num(query, "threshold", 0.3, 0.0, 1.0),
-            "noise_db": self._num(query, "noise_db", -32.0, -90.0, 0.0),
+            # 静音阈值：不给或给 auto → 按素材底噪自动定（v0.8.49）；给数字才写死
+            "noise_db": ("auto" if str(query.get("noise_db") or "auto").strip().lower()
+                         in ("auto", "") else self._num(query, "noise_db", -32.0, -90.0, 0.0)),
+            "noise_margin_db": self._num(query, "noise_margin_db", 8.0, 0.0, 30.0),
             "min_s": self._num(query, "min_s", 0.35, 0.05, 10.0),
             "sens": int(self._num(query, "sens", 5, 1, 10)),
             "min_gap": self._num(query, "min_gap", 0.4, 0.05, 2.0),

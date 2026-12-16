@@ -87,3 +87,4 @@ desktop.ini
 selftest.txt
 !tools/_test_api_cancel.py
 !tools/_test_caption_cues.py
+!tools/_test_silence_auto.py
