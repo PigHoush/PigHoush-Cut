@@ -248,7 +248,14 @@ ok(cmd.exists() and cmd.suffix == ".cmd", ".cmd 生成了")
 ok("xcopy" in txt.lower(), "用 xcopy 覆盖")
 ok("/MIR" not in txt, "不用 /MIR（绝不删用户文件）")
 ok("del /s" not in txt.lower(), "没有递归删除")
-ok("tasklist" in txt.lower() and ":wait" in txt.lower(), "先等主程序退出")
+ok(":wait" in txt.lower(), "先等主程序退出（有轮询段）")
+ok("tasklist" not in txt.lower(),
+   "不再按 python.exe 这个名字认进程（本机还跑着别的 python 工具，会一直误判）")
+_ps1 = U.updates_dir(tmp) / "wait_v0.8.99.ps1"
+ok(_ps1.is_file(), "等待检查用独立 .ps1")
+_ptxt = _ps1.read_text(encoding="utf-8-sig") if _ps1.is_file() else ""
+ok("app" in _ptxt and "main" in _ptxt, "只认本工程的 app.main")
+ok("OrdinalIgnoreCase" in _ptxt, "解释器路径按本工程目录比对")
 ok("backups" in txt and "update_" in txt, "覆盖前备份到 backups/update_*")
 ok("启动 PigHoush Cut.bat" in txt, "最后重启启动脚本")
 ok("del \"%~f0\"" in txt, "脚本跑完自删")

@@ -272,7 +272,9 @@ qss 是生成物：`assets/theme_dark.qss` / `theme_light.qss` 由 `tools/make_t
 
 完整的版本记录见 [CHANGELOG.md](CHANGELOG.md)。
 
-**最新：v0.8.51** 检查更新 —— 以前换版只能自己上 GitHub 找包覆盖，程序根本不知道手上有哪一版、仓库有没有新版。文件菜单和「关于」里加「检查更新…」：读仓库根 `version.json`（拿不到退 API），查到新版显示版本号 / 日期 / 更新说明，点「立即更新并重启」就走完下载 → 解包 → 生成覆盖脚本 → 关程序 → 重启。只换 `app`/`assets`/`tools` 与几个说明文件，`runtime`（自带 Python、mpv、模型）、`projects`、`exports`、`config.json` 不碰；被覆盖的目录先备份到 `backups\update_<时间戳>\`，覆盖用 `xcopy` **不用 `/MIR`**（绝不删用户文件）。三道闸：解包校验 `ENGINE_TAG` 与清单一致、拒绝越界路径、zip 地址只认 GitHub 那几个域名（防「被改过的清单变成下载器」）。探测**三源链**（raw → releases/latest → tags），三条都失败时如实报「问不到」而不是冒充「已是最新」——实测本机匿名 API 常年 403 限流、jsdelivr 连不上，所以主路必须走 raw。`--check-update` 打一行 JSON 给脚本/Agent。
+**最新：v0.8.52** 修一键更新等不到主程序退出 —— v0.8.51 的覆盖脚本用 `tasklist` 找 `python.exe`，可这台机器上常年挂着别的 python 工具（Tela / Chat Studio / Fly 各带解释器），`python.exe` 永远有人占着，于是每次都判「主程序没退」、等满 60 秒放弃——一键更新看着有、其实走不通。现在生成独立 `wait_<tag>.ps1`，按命令行认人：只认 `-m app.main` / `app\main.py`，或解释器落在本工程 `runtime\editor-python` 下，别的 python 工具一律不算。实测：只挂别的 python 时 exit 0（可覆盖）、起本工程解释器进程时 exit 1、停掉回 0。
+
+**v0.8.51** 检查更新 —— 以前换版只能自己上 GitHub 找包覆盖，程序根本不知道手上有哪一版、仓库有没有新版。文件菜单和「关于」里加「检查更新…」：读仓库根 `version.json`（拿不到退 API），查到新版显示版本号 / 日期 / 更新说明，点「立即更新并重启」就走完下载 → 解包 → 生成覆盖脚本 → 关程序 → 重启。只换 `app`/`assets`/`tools` 与几个说明文件，`runtime`（自带 Python、mpv、模型）、`projects`、`exports`、`config.json` 不碰；被覆盖的目录先备份到 `backups\update_<时间戳>\`，覆盖用 `xcopy` **不用 `/MIR`**（绝不删用户文件）。三道闸：解包校验 `ENGINE_TAG` 与清单一致、拒绝越界路径、zip 地址只认 GitHub 那几个域名（防「被改过的清单变成下载器」）。探测**三源链**（raw → releases/latest → tags），三条都失败时如实报「问不到」而不是冒充「已是最新」——实测本机匿名 API 常年 403 限流、jsdelivr 连不上，所以主路必须走 raw。`--check-update` 打一行 JSON 给脚本/Agent。
 
 **v0.8.50** 拼装层 —— 前两版修的是「剪得对不对」，这版修「像不像一支片子」：一键成片以前按导入顺序铺素材、段间全硬切，没有起落。现在跨素材接点插交叉溶解（时长 ≤0.4s 且 ≤ 相邻片段 20%），首尾 0.5s / 0.6s 淡入淡出，A1 首尾 0.12s 淡变防爆音，另给 neutral/warm/cool 三档「统一微调」（±6 色温、1.03~1.06 饱和度，只求不像拼的）。关键是**不该插的地方不插**：同一素材被静音切出来的接点一溶解就是画面糊一下，有缝的接点要黑场不是溶解，这两种都跳过。顺手补了 `set_attr` 写 `xfade_dur` 报 unsupported 的老洞。
 

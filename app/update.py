@@ -354,6 +354,32 @@ def files_to_copy(staged: Path) -> list[str]:
     return out
 
 
+def wait_script(root: Path) -> str:
+    """生成「本工程的 Cut 还活着吗」的检查脚本。
+
+    不能只看 `python.exe` 这个名字：这台机器上还常挂着别的 python 工具
+    （Tela、Fly 各自带着自己的解释器），按名字判断会永远命中，
+    于是覆盖脚本每次都以为主程序没退、等满 60 秒就放弃。
+    这里只认两类：命令行里有 `-m app.main` / `app\\main.py`，
+    或者解释器就落在本工程 `runtime\\editor-python` 下面。
+    """
+    r = str(root).replace("'", "''")
+    return f"""# 由 PigHoush Cut 自动生成：判断本工程的 PigHoush Cut 是否还在运行。
+# 退出码 1 = 还在跑；0 = 已退出（可以覆盖了）。
+$root = '{r}'
+$pat = '-m\\s+app\\.main|app[\\/]main\\.pyw?'
+$alive = Get-CimInstance Win32_Process -Filter "Name='python.exe' OR Name='pythonw.exe'" |
+    Where-Object {{
+        if (-not $_.CommandLine) {{ return $false }}
+        if ($_.CommandLine -match $pat) {{ return $true }}
+        return ($_.ExecutablePath -and
+                $_.ExecutablePath.StartsWith($root, 'OrdinalIgnoreCase'))
+    }}
+if ($alive) {{ exit 1 }}
+exit 0
+"""
+
+
 def write_apply_cmd(staged: Path, version: str, root: Path | None = None) -> Path:
     """生成「关掉程序后覆盖」的批处理。
 
@@ -365,11 +391,13 @@ def write_apply_cmd(staged: Path, version: str, root: Path | None = None) -> Pat
     stamp = time.strftime("%Y%m%d-%H%M%S")
     bk = root / "backups" / f"update_{stamp}"
     cmd = updates_dir(root) / f"apply_{tag}.cmd"
+    wait_ps1 = updates_dir(root) / f"wait_{tag}.ps1"
     job = updates_dir(root) / f"apply_{tag}.json"
     job.write_text(json.dumps({"version": tag, "staged": str(staged),
                                "backup": str(bk), "root": str(root),
                                "files": files_to_copy(staged)},
                               ensure_ascii=False, indent=2), encoding="utf-8")
+    wait_ps1.write_text(wait_script(root), encoding="utf-8-sig")
     lines = [
         "@echo off",
         "chcp 65001 >nul",
@@ -379,8 +407,8 @@ def write_apply_cmd(staged: Path, version: str, root: Path | None = None) -> Pat
         "set /a _n=0",
         ":wait",
         "timeout /t 1 /nobreak >nul",
-        'tasklist /FI "IMAGENAME eq python.exe" 2>nul | find /I "python.exe" >nul',
-        "if not errorlevel 1 (",
+        f'powershell -NoProfile -ExecutionPolicy Bypass -File "{wait_ps1}" >nul 2>nul',
+        "if errorlevel 1 (",
         "  set /a _n+=1",
         "  if !_n! lss 60 goto wait",
         "  echo 主程序 60 秒内没退出，已放弃（什么都没改）。",
@@ -406,6 +434,7 @@ def write_apply_cmd(staged: Path, version: str, root: Path | None = None) -> Pat
     lines += [
         'echo 已更新到 ' + tag + '，重新启动…',
         f'start "" /D "{root}" "{root / "启动 PigHoush Cut.bat"}"',
+        f'del "{wait_ps1}" 2>nul',
         '(goto) 2>nul & del "%~f0"',
     ]
     cmd.write_text("\r\n".join(lines) + "\r\n", encoding="utf-8-sig")
