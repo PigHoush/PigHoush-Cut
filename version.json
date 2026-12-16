@@ -1,7 +1,7 @@
 {
-  "version": "v0.8.55",
+  "version": "v0.8.56",
   "date": "2026-12-16",
-  "notes": "v0.8.55 给 agent 补两条剪片缺口：switch_angle（多机位切机位，angle 序号或 name 机位名，复用界面的 SetMulticamAngle，只换 src/src_in，位置时长不动；不再需要硬写 src 把 angles 账算乱）与 speed_curve（曲线变速，pts 2~12 个速度值或 SPEED_PRESETS 预设名、可选 pos 横坐标，复用 SetSpeed；变速不改 dur，超素材长度只回 warning 并给出需要多少帧源素材）。/v1/state 摘要与干跑 diff 同步带上 mc_active / speed_pts / speed_pos，agent 看得到切到第几号机位、曲线形状变没变。新增 tools/_test_api_angles.py（55 项，含纯红/纯蓝切机位真渲量像素、灰阶素材反推源帧号），复测 _test_api_v1 70/70、_test_api_transition 46/46、_test_mcp 34/34；顺带修掉 docs/剪映对齐清单.md 里「烘 LUT 四类不支持关键帧」的过期表述。",
+  "notes": "v0.8.56 按功能缺口清单收尾两步。①多机位宫格实时解码：以前每跟随一帧、每个机位各起一个 ffmpeg 抓一帧（3 路并发，一次跳转 3 个进程冷启动），现在每个机位一条常驻管道（scale 到 320 宽、15fps、rawvideo 走 pipe），按帧读、跳转只重开一次；任一路失败自动整体退回逐帧抓图，不会留半黑；关窗先停定时器再收流，不留孤儿 ffmpeg。宫格上多了「实时解码」勾选，关掉就回老路子。②防抖吃代理：vidstab 的位移矩阵是按被分析那张画面的像素算的，只缩 detect 会让矩阵对不上、画面系统性漂移，所以 detect 与 transform 一起缩到工作尺寸（config.stab_max_height，默认 1080，0=不限，夹到 ≥240），区域框同比缩；缓存键把工作高度拼进签名，免得 4K 旧缓存被当 720 结果用。实测 4K 6s 素材按 720 做防抖 3.8 秒出 1280×720。③一键成片的 assembly 默认值定稿（数值不动，仍是 v0.8.50 跑的 0.4s 溶解 / 0.5-0.6s 首尾 / grade off / 0.12s 音频淡变），并从 /v1/version 的 pipeline_defaults 给 agent 读，features 加 assembly_defaults，回包深拷贝不污染常量。新增 tools/_test_v0856_proxy.py 31 项（含 offscreen 起真宫格弹窗验两格出画、follow 仍实时、关窗收流）。",
   "page": "https://github.com/PigHoush/PigHoush-Cut/releases",
-  "zip": "https://codeload.github.com/PigHoush/PigHoush-Cut/zip/refs/tags/v0.8.55"
+  "zip": "https://codeload.github.com/PigHoush/PigHoush-Cut/zip/refs/tags/v0.8.56"
 }

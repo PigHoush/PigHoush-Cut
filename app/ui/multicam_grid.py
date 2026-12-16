@@ -19,7 +19,7 @@ import subprocess
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from PySide6.QtCore import QPoint, QRect, QSize, Qt, QThread, Signal
+from PySide6.QtCore import QPoint, QRect, QSize, Qt, QThread, QTimer, Signal
 from PySide6.QtGui import QColor, QPainter, QPalette, QPen, QPixmap
 from PySide6.QtWidgets import (QDialog, QGridLayout, QHBoxLayout, QLabel, QMenu,
                                QPushButton, QVBoxLayout, QWidget)
@@ -27,6 +27,7 @@ from PySide6.QtWidgets import (QDialog, QGridLayout, QHBoxLayout, QLabel, QMenu,
 from .palette import P as PAL
 from ..roots import ROOT  # noqa: E402  —— 打包后根目录由 exe 位置决定
 from . import dlg_memo  # v0.8.24 弹窗记忆
+from . import mc_stream  # v0.8.56 常驻解码管道（多机位实时）
 
 CELL_W = 320          # 单格抓帧宽度（px），高度按源比例
 GRID_CACHE = ROOT / "runtime" / "cache" / "_mcgrid"
@@ -167,6 +168,16 @@ class _Cell(QWidget):
             self.updateGeometry()
         self.update()
 
+    def set_image(self, pix: QPixmap):
+        """v0.8.56 实时管道直接给画面（不落盘、不读文件）。"""
+        if pix is None or pix.isNull():
+            return
+        self.pix = pix
+        self.note = ""
+        self.setMinimumSize(QSize(min(CELL_W, pix.width()), pix.height()))
+        self.updateGeometry()
+        self.update()
+
     def set_note(self, text: str):
         self.note = text
         self.update()
@@ -249,6 +260,14 @@ class MulticamGridDialog(QDialog):
         self.follow_on = True               # v0.7.91 默认跟着播放头走
         self._pending = False
         self._have_pix = False
+        # ---- v0.8.56 常驻解码（实时宫格）----
+        self.live_on = True                 # 默认实时；失败/关掉退回逐帧抓图
+        self.streams: list[mc_stream.AngleStream] = []
+        self._by_index: dict = {}
+        self._live_timer = QTimer(self)      # 拖动时合并 seek，别一次拖出几十个重启
+        self._live_timer.setSingleShot(True)
+        self._live_timer.setInterval(60)
+        self._live_timer.timeout.connect(self._apply_seek)
         self.setWindowTitle(f"多机位 · {clip.name}（frame {self.playhead}）")
         self.setModal(False)
         self.setMinimumWidth(760)
@@ -292,6 +311,13 @@ class MulticamGridDialog(QDialog):
         self.follow_btn.setChecked(True)
         self.follow_btn.setToolTip("播放 / 拖动时持续刷新宫格；关掉后只在手动点刷新时更新")
         self.follow_btn.toggled.connect(self._on_follow_toggled)
+        self.live_btn = QPushButton("实时解码")
+        self.live_btn.setCheckable(True)
+        self.live_btn.setChecked(True)
+        self.live_btn.setToolTip(
+            "每个机位常驻一条解码管道，跟随播放头只重定位不重启；\n"
+            "关掉则退回「每次抓一帧」（慢、但进程用完就退）")
+        self.live_btn.toggled.connect(self._on_live_toggled)
         self.refresh_btn = QPushButton("按播放头刷新")
         self.refresh_btn.clicked.connect(lambda: self.reload())
         self.sync_btn = QPushButton("按音频波形同步")
@@ -300,6 +326,7 @@ class MulticamGridDialog(QDialog):
         self.close_btn.setObjectName("GhostBtn")
         self.close_btn.clicked.connect(self.close)
         btns.addWidget(self.follow_btn)
+        btns.addWidget(self.live_btn)
         btns.addWidget(self.refresh_btn)
         btns.addWidget(self.sync_btn)
         btns.addStretch(1)
@@ -307,7 +334,10 @@ class MulticamGridDialog(QDialog):
         lay.addLayout(btns)
 
         self._update_tcs()
-        self.reload()
+        if self.live_on:
+            self._start_streams()            # v0.8.56 直接开常驻管道
+        else:
+            self.reload()
         dlg_memo.remember(self, "multicam")   # v0.8.24 位置/尺寸记忆
 
     # ---------- 头部 / 时间码 ----------
@@ -333,14 +363,93 @@ class MulticamGridDialog(QDialog):
 
     # ---------- 抓帧 ----------
     def reload(self, playhead: int | None = None):
-        """强制按（新的）播放头重抓每一格；缓存命中直接显示。"""
+        """强制按（新的）播放头重抓每一格；实时模式下只重定位管道。"""
         if playhead is not None:
             self.playhead = int(playhead)
+        if self._live_ok():
+            self.head.setText(self._head_text())
+            self._update_tcs()
+            self._apply_seek()
+            return
         if self.worker is not None and self.worker.isRunning():
             self.worker.cancel()
             self.worker.wait(1500)
         self._pending = False
         self._start_jobs()
+
+    # ---------- v0.8.56 实时解码 ----------
+    def _live_ok(self) -> bool:
+        return bool(self.live_on and self.streams)
+
+    def _start_streams(self):
+        """为每个机位起一条常驻解码管道；缺源文件的格子只留提示。"""
+        self._stop_streams()
+        self._by_index = {}
+        for i, a in enumerate(self.angles):
+            src = str(a.get("src") or "")
+            if not src:
+                self.cells[i].set_note("无机位源文件")
+                continue
+            st = mc_stream.AngleStream(i, src, parent=self)
+            st.frame.connect(self._on_stream_frame)
+            st.failed.connect(self._on_stream_fail)
+            self.cells[i].set_note("接入解码…")
+            self._by_index[i] = st
+            self.streams.append(st)
+        for st in self.streams:
+            st.start()
+        self._apply_seek()
+
+    def _stop_streams(self):
+        for st in self.streams:
+            st.stop()
+        for st in self.streams:
+            st.wait(1500)
+        self.streams = []
+
+    def _apply_seek(self):
+        """把当前播放头换算成每个机位的源时间，交给各自管道重定位。"""
+        if not self.streams:
+            return
+        for i, a in enumerate(self.angles):
+            st = self._by_index.get(i)
+            if st is None:
+                continue
+            st.seek(grab_time(a, self.clip, self.playhead, self.fps))
+
+    def _on_stream_frame(self, index: int, img):
+        if 0 <= index < len(self.cells):
+            self.cells[index].set_image(QPixmap.fromImage(img))
+            self._have_pix = True
+
+    def _on_stream_fail(self, index: int, msg: str):
+        if 0 <= index < len(self.cells):
+            self.cells[index].set_note(msg)
+        # 任一路解码失败就整体退回逐帧抓图，别让片子半黑着
+        if self.live_on:
+            self.live_on = False
+            try:
+                self.live_btn.setChecked(False)
+            except RuntimeError:
+                pass
+            self._stop_streams()
+            self._start_jobs()
+
+    def _on_live_toggled(self, on: bool):
+        self.live_on = bool(on)
+        self.head.setText(self._head_text())
+        if self.live_on:
+            self._stop_worker()
+            self._start_streams()
+        else:
+            self._stop_streams()
+            self._start_jobs()
+
+    def _stop_worker(self):
+        if self.worker is not None and self.worker.isRunning():
+            self.worker.cancel()
+            self.worker.wait(1500)
+        self._pending = False
 
     def _start_jobs(self):
         self.head.setText(self._head_text())
@@ -362,8 +471,8 @@ class MulticamGridDialog(QDialog):
     def follow(self, frame: int):
         """v0.7.91 主窗播放 / 拖动播放头时推进来的一帧。
 
-        上一批还没抓完就只记 pending —— 抓完立刻补最新那一帧，
-        中间过掉的帧直接丢，不排队，避免落后几秒还在放旧画面。
+        实时模式：只更新目标时间并让 60 ms 内的连续拖动合并成一次重定位；
+        抓帧模式：上一批还没抓完就只记 pending —— 抓完立刻补最新那一帧。
         """
         if not self.follow_on:
             return
@@ -373,6 +482,9 @@ class MulticamGridDialog(QDialog):
         self.playhead = frame
         self.head.setText(self._head_text())
         self._update_tcs()
+        if self._live_ok():
+            self._live_timer.start()         # 合并拖动
+            return
         if self.worker is not None and self.worker.isRunning():
             self._pending = True
             return
@@ -472,6 +584,11 @@ class MulticamGridDialog(QDialog):
         self._update_tcs()
 
     def closeEvent(self, ev):                              # noqa: N802
+        try:
+            self._live_timer.stop()
+        except RuntimeError:
+            pass
+        self._stop_streams()                 # v0.8.56 关窗必须收管道，别留孤儿 ffmpeg
         if self.worker is not None and self.worker.isRunning():
             self.worker.cancel()
             self.worker.wait(1500)

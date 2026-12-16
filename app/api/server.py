@@ -39,7 +39,7 @@ SSE_MAX_S = 1800.0        # 单条进度流最长挂多久，超时就发 end �
 # 能力清单（`/v1/version` 里回）：客户端据此判"这个版本能不能用 if_rev / 看 changes"，
 # 不用靠文档猜。只增不删。
 FEATURES = ("rev", "ops_diff", "if_rev", "batch_undo", "sse", "analysis_words",
-            "silence_auto")
+            "silence_auto", "assembly_defaults")
 
 MAX_BODY = 4 * 1024 * 1024        # 4 MB
 BAK_KEEP = 5
@@ -47,6 +47,22 @@ JOB_KEEP = 50
 FRAME_MIN_GAP = 1.0               # 抽帧限流：1 次/秒（契约第 5 节）
 FRAME_W_MIN, FRAME_W_MAX = 64, 3840
 ANALYSIS_WAIT = 10.0              # 短分析先等 10s，超了转 job（契约第 5 节）
+
+
+def _pipeline_defaults() -> dict:
+    """v0.8.56 拼装层默认值定稿：让 agent 直接读到，不用翻文档猜。
+
+    取的是 `pipeline.DEFAULT_OPTIONS` 的深拷贝（不共享可变对象 —— 客户端
+    只是在回包里看一眼，但服务端不能因为它被改而串味）。导入失败就当没有，
+    版本探测比整条 `/v1/version` 挂掉重要。
+    """
+    try:
+        import copy
+
+        from .pipeline import DEFAULT_OPTIONS
+        return copy.deepcopy(DEFAULT_OPTIONS)
+    except Exception:                # noqa: BLE001
+        return {}
 
 
 # ---------------------------------------------------------------- 令牌
@@ -338,7 +354,8 @@ class ApiServer:
         # 版本不需要令牌：客户端先探活再决定要不要带
         if path == "/v1/version" and method == "GET":
             return 200, {"ok": True, "engine": ENGINE_TAG, "api": API_VERSION,
-                         "fps_default": 25, "features": list(FEATURES)}, "application/json"
+                         "fps_default": 25, "features": list(FEATURES),
+                         "pipeline_defaults": _pipeline_defaults()}, "application/json"
         if not self._token_ok(headers):
             raise ApiError("bad_token", "令牌缺失或不匹配（请求头 X-PigCut-Token）")
         if path == "/v1/state" and method == "GET":

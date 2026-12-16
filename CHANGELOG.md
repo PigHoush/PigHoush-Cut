@@ -2,6 +2,45 @@
 
 按版本倒序。每条都带实测数字，不做「已优化」这类空话。
 
+### v0.8.56 · 清单最后两步：宫格常驻解码、防抖吃代理、拼装默认值定稿（2026-12-16）
+
+功能缺口清单剩下的两条性能项，外加一条「把已经跑熟的数值定稿、让 agent 读得到」。
+
+**多机位宫格改常驻解码**：原来 `follow()` 每跟一帧，就给每个机位各起一个 ffmpeg 抓一帧
+（`GrabWorker` 三路并发），一次跳转 = 3 个进程冷启动，拖动时 CPU 全花在起进程上。
+新增 `app\ui\mc_stream.py`：每个机位一条常驻管道
+（`-ss <start> -i src -an -vf scale=W:H,fps=15 -f rawvideo -pix_fmt rgb24 pipe:1`），
+读线程按帧读、目标时间变了就 kill 重开一次，`seek()` 只改目标不阻塞。
+宫格右上多一个「实时解码」勾选，关掉退回老路子；**任一路失败就整体退回逐帧抓图**
+（关按钮、停流），不会出现「一半有画面一半黑」；`closeEvent` 先停 60ms 合流定时器
+再收流，不留孤儿 ffmpeg。
+
+**防抖吃代理**：`stab.py` 两遍都在原片全尺寸跑，4K 素材做防抖等于分析 4K。
+关键是 **vidstab 的位移矩阵以「被分析那张画面」的像素为单位**，只缩 `vidstabdetect`
+会让矩阵和 `vidstabtransform` 对不上、画面系统性漂移 —— 所以 detect 与 transform
+整条链一起缩到工作尺寸：`work_size(src, max_height)` 按高度夹、宽按比例、两边取偶，
+区域框按 `fx/fy` 同比缩；`cache_key` 把 `h{max_height}` 拼进签名（否则 4K 旧缓存会被
+当 720 结果直接拿来用）。上限取 `min(config.stab_max_height 默认 1080, 工程画布高)`，
+`0` = 不限制（退回旧行为），夹到 ≥240。meta 新增 `work_w` / `work_h` / `scaled`。
+
+**assembly 默认值定稿**：数值一个没动（仍是 v0.8.50 跑的 0.4s 溶解 / 相邻各 20% 上限
+/ 首尾 0.5、0.6s / `grade=off` / 0.12s 音频淡变），做的是「定稿 + 让 agent 读得到」：
+`DEFAULT_OPTIONS` 上方写死注释块（改要升版 + 进 CHANGELOG），`/v1/version` 新增
+`pipeline_defaults`（`copy.deepcopy`，回包改它不污染常量），`features` 加
+`assembly_defaults`。
+
+**实测**（`tools\_test_v0856_proxy.py`，31 项全绿）：
+- 4K 6s 素材按 720 做防抖：**3.8 s**，成片 `1280×720`，`meta.scaled=True`；同样素材
+  1080 源不传上限 → 保持 `1920×1080`、`scaled=False`
+- `work_size`：4K+720 → 1280×720、1080+720 → 1280×720、4K+不限 → 3840×2160
+- `cache_key(720) ≠ cache_key()`，且两次算同一个键相同
+- 多机位常驻解码：真管道抓到 `320×180` 画面，`seek(4.0)` 后继续出新帧，`stop()` 后线程退出
+- 宫格弹窗 offscreen 端到端：默认走实时、两格都出画面、`follow()` 后仍是实时没退回抓帧、
+  播放头对齐、`close()` 后 `streams` 清空且无运行线程
+
+回归：`_test_api_v1` 70/70、`_test_api_transition` 46/46、`_test_mcp` 34/34、
+`_test_update` 73/73、`_test_pipeline` 44/44、`_test_api_angles` 55/55。
+
 ### v0.8.55 · 给 Agent 补切机位与曲线变速（2026-12-16）
 
 上一轮（v0.8.53）把 `transition` / `add_track` 打通后，agent 从空工程剪一支片只剩两处

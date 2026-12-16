@@ -101,12 +101,7 @@ def region_px(region, src: str) -> tuple[int, int, int, int] | None:
         W, H = H, W
 
     def even(v: float, lo: int, hi: int) -> int:
-        n = int(round(v)) // 2 * 2
-        if n < lo:
-            n = lo + (lo % 2)
-        if n > hi:
-            n = hi // 2 * 2
-        return n
+        return _even(v, lo, hi)
 
     x = even(r["x"] * W, 0, max(0, W - REGION_MIN))
     y = even(r["y"] * H, 0, max(0, H - REGION_MIN))
@@ -119,19 +114,49 @@ def region_px(region, src: str) -> tuple[int, int, int, int] | None:
 
 def cache_key(src: str, preset: str = DEFAULT_PRESET, shakiness: int | None = None,
               smooth: int | None = None, zoom: int | None = None,
-              region=None) -> str:
+              region=None, max_height: int | None = None) -> str:
     p = resolve_params(preset, shakiness, smooth, zoom)
     rot = display_rotation(src)
     rsig = region_sig(region)
+    # v0.8.56 防抖吃代理：分析/编码高度变了缓存必须失效，否则会把 4K 的旧缓存
+    # 当成 720 的结果用（画面糊、还看不出原因）。
+    hsig = f"h{int(max_height or 0)}"
     try:
         st = os.stat(src)
         sig = (f"{Path(src).resolve()}|{st.st_size}|{int(st.st_mtime)}|"
                f"{p['shakiness']}|{p['smooth']}|{p['zoom']}|{p['accuracy']}|"
-               f"rot{rot}|{rsig}|{STAB_VERSION}")
+               f"rot{rot}|{rsig}|{hsig}|{STAB_VERSION}")
     except OSError:
         sig = (f"{src}|{preset}|{shakiness}|{smooth}|{zoom}|rot{rot}|"
-               f"{rsig}|{STAB_VERSION}")
+               f"{rsig}|{hsig}|{STAB_VERSION}")
     return hashlib.sha1(sig.encode("utf-8")).hexdigest()[:16]
+
+
+def _even(v: float, lo: int = 0, hi: int = 10 ** 9) -> int:
+    """取偶数并夹到 [lo, hi]（与 region_px 里的那份同算法，v0.8.56 提到模块级）。"""
+    n = int(round(v)) // 2 * 2
+    if n < lo:
+        n = lo + (lo % 2)
+    if n > hi:
+        n = hi // 2 * 2
+    return n
+
+
+def work_size(src: str, max_height: int | None = None) -> tuple[int, int]:
+    """防抖实际工作的画面尺寸（v0.8.56）。
+
+    `max_height` 给定时按高度缩到该值（不放大），宽按比例、两边取偶。
+    返回 (0, 0) 表示读不到尺寸 —— 调用方按原片跑，别在这里抛。
+    """
+    W, H, _d = probe_size(src)
+    if W <= 0 or H <= 0:
+        return 0, 0
+    cap = int(max_height or 0)
+    if cap > 0 and H > cap:
+        H2 = max(2, _even(cap, 2, H))
+        W2 = max(2, _even(W * H2 / float(H), 2, W))
+        return W2, H2
+    return _even(W), _even(H)
 
 
 def _ff_cmd(*args: str) -> list[str]:
@@ -188,19 +213,38 @@ def render_stab(src: str, out: str | None = None, preset: str = DEFAULT_PRESET,
                 shakiness: int | None = None, smooth: int | None = None,
                 zoom: int | None = None, fps: float = 25.0,
                 duration: float = 0.0, progress=None, stop=None,
-                region=None) -> dict:
+                region=None, max_height: int | None = None) -> dict:
     """两遍防抖，输出 H.264 缓存；返回缓存元数据。
 
     region 非空时只在该矩形内分析运动（v0.7.93 区域防抖）：
     detect 前面垫一层 crop，矩阵仍是像素位移，transform 照常作用于全幅 ——
     效果是框内主体被稳住、框外跟着主体一起移动（剪映「区域防抖」的语义）。
+
+    max_height（v0.8.56「防抖吃代理」）：两遍都在这条高度上跑，不读原片像素。
+    vidstab 的位移矩阵是**分析那张画面的像素单位**，detect 与 transform
+    必须在同一尺寸上，所以整条链一起缩 —— 只缩 detect 会让矩阵对不上、
+    画面出现系统性漂移。合成器最终还会把素材缩到画布，工程 1080p 时用
+    1080 高做防抖不损失可见细节；工程 4K 就别传这个值。
     """
     p = resolve_params(preset, shakiness, smooth, zoom)
     reg = clean_region(region)
     rpx = region_px(reg, src) if reg else None
     if reg and not rpx:
         reg = None                      # 读不到尺寸 / 区域无效 → 退回全幅
-    key = cache_key(src, p["preset"], p["shakiness"], p["smooth"], p["zoom"], reg)
+    # 工作尺寸：缩了就把区域框同比缩（区域是原片像素坐标）
+    sw, sh = work_size(src, max_height)
+    pre = ""
+    if rpx and sw and sh:
+        W, H, _d = probe_size(src)
+        if W and H and (sw != W or sh != H):
+            fx, fy = sw / float(W), sh / float(H)
+            rpx = (_even(rpx[0] * fx, 0, sw - 2), _even(rpx[1] * fy, 0, sh - 2),
+                   max(2, _even(rpx[2] * fx, 2, sw)), max(2, _even(rpx[3] * fy, 2, sh)))
+    W0, H0, _d2 = probe_size(src)
+    if sw and sh and W0 and H0 and (sw != W0 or sh != H0):
+        pre = f"scale={sw}:{sh}:flags=bicubic"
+    key = cache_key(src, p["preset"], p["shakiness"], p["smooth"], p["zoom"], reg,
+                    max_height)
     CACHE.mkdir(parents=True, exist_ok=True)
     out_p = Path(out) if out else CACHE / f"stab_{key}.mp4"
     trf_p = CACHE / f"stab_{key}.trf"
@@ -218,15 +262,19 @@ def render_stab(src: str, out: str | None = None, preset: str = DEFAULT_PRESET,
               f"accuracy={p['accuracy']}:result={_esc_path(trf_p)}")
     if rpx:
         det_vf = f"crop={rpx[2]}:{rpx[3]}:{rpx[0]}:{rpx[1]}," + det_vf
+    if pre:
+        det_vf = pre + "," + det_vf
     det = _ff_cmd("-i", str(src), "-map", "0:v:0", "-an",
                   "-vf", det_vf, "-f", "null", "-")
     try:
         _run(det, duration, 0, 40, progress, stop)
         if not trf_p.exists() or trf_p.stat().st_size <= 0:
             raise RuntimeError("没有生成防抖矩阵（vidstabdetect 无输出）")
-        # 第二遍：按矩阵平滑 + 裁切编码
+        # 第二遍：按矩阵平滑 + 裁切编码（尺寸必须与第一遍一致）
         tf = (f"vidstabtransform=input={_esc_path(trf_p)}:smoothing={p['smooth']}:"
               f"zoom={p['zoom']}:optzoom=2:interpol=bicubic")
+        if pre:
+            tf = pre + "," + tf
         tfps = f",fps={float(fps):.6f}" if fps and fps > 0 else ""
         trans = _ff_cmd("-i", str(src), "-map", "0:v:0", "-an",
                         "-vf", tf + tfps,
@@ -251,6 +299,8 @@ def render_stab(src: str, out: str | None = None, preset: str = DEFAULT_PRESET,
     return {"cache": str(out_p), "key": key, "src": str(src),
             "preset": p["preset"], "shakiness": p["shakiness"],
             "smooth": p["smooth"], "zoom": p["zoom"], "version": STAB_VERSION,
+            "work_w": sw or W0, "work_h": sh or H0,
+            "scaled": bool(pre),
             "region": dict(reg) if reg else None}
 
 
@@ -286,7 +336,8 @@ class StabWorker(QThread):
     def __init__(self, src: str, preset: str = DEFAULT_PRESET, fps: float = 25.0,
                  duration: float = 0.0, out: str | None = None,
                  shakiness: int | None = None, smooth: int | None = None,
-                 zoom: int | None = None, region=None, parent=None):
+                 zoom: int | None = None, region=None, parent=None,
+                 max_height: int | None = None):
         super().__init__(parent)
         self.src = str(src)
         self.preset = preset
@@ -297,6 +348,7 @@ class StabWorker(QThread):
         self.smooth = smooth
         self.zoom = zoom
         self.region = clean_region(region)
+        self.max_height = max_height
         self._stop = False
 
     def cancel(self):
@@ -307,7 +359,7 @@ class StabWorker(QThread):
             meta = render_stab(self.src, self.out, self.preset, self.shakiness,
                                self.smooth, self.zoom, self.fps, self.duration,
                                self.progress.emit, lambda: self._stop,
-                               self.region)
+                               self.region, self.max_height)
             self.done.emit(meta)
         except Exception as e:                             # noqa: BLE001
             if not self._stop:

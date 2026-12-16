@@ -2636,7 +2636,8 @@ class MainWindow(QMainWindow):
         else:
             self._on_status(f"{clip.name} · 视频防抖（{name}）：第一遍分析运动…")
         w = StabWorker(str(p), preset=preset, fps=fps, duration=dur,
-                       region=region, parent=self)
+                       region=region, parent=self,
+                       max_height=self._stab_max_height())
         w.progress.connect(lambda v: self._stab_progress(clip, v))
         w.done.connect(lambda meta, c=clip: self._stab_ready(c, meta))
         w.fail.connect(self._stab_failed)
@@ -7237,6 +7238,29 @@ class MainWindow(QMainWindow):
             return _cfg.num("undo_depth", 200, 20, 5000)
         except Exception:                     # noqa: BLE001
             return 200
+
+    def _stab_max_height(self):
+        """v0.8.56 防抖吃代理：防抖工作高度取 min(画布高, config.stab_max_height)。
+
+        画布就是最终成片尺寸 —— 按画布高做防抖，合成器再缩到画布时不损失
+        可见细节，却省掉「4K 素材 + 1080p 工程」这类最常见的白跑。
+        `stab_max_height` 写 config.json（0 = 不限制，按源片原尺寸）。
+        取不到任何值时返回 None，退回原片全尺寸（与旧行为一致）。
+        """
+        try:
+            from .. import config as _cfg
+            cap = _cfg.num("stab_max_height", 1080, 0, 4320)
+        except Exception:                     # noqa: BLE001
+            cap = 1080
+        try:
+            canvas_h = int(self.project.canvas()[1] or 0)
+        except Exception:                     # noqa: BLE001
+            canvas_h = 0
+        if cap <= 0:
+            return None
+        if canvas_h > 0:
+            return max(240, min(cap, canvas_h))
+        return max(240, cap)
 
     def _undo_edit(self):
         """撤销：时间轴重建之外，右栏也要回到模型现状（粘贴属性/分通道调色才回显）"""

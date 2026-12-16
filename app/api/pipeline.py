@@ -53,6 +53,11 @@ ASSEMBLY_GRADES = {
     "cool": {"temp": -6.0, "contrast": 1.05, "saturation": 1.03},
 }
 
+# 拼装层的默认数值 v0.8.56 定稿（契约第 12 节 / 第 20.1 节）：xfade 0.4 s、
+# max_ratio 0.2、首尾 fade 0.5/0.6 s、grade=off。这不是"暂时这么写"——
+# 它们是从 v0.8.50 起在真实素材上跑出来的口径，agent 拿到
+# `/v1/version` 的 `pipeline_defaults` 就该照这个用，别再自己猜。
+# 真要改：升版 + CHANGELOG 写清为什么，别静默调数值。
 DEFAULT_OPTIONS = {
     "transcript": {},
     "cut":        {"silence": True, "pad_s": 0.08, "min_s": 0.35,
