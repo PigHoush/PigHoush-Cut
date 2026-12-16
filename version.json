@@ -1,7 +1,7 @@
 {
-  "version": "v0.8.52",
+  "version": "v0.8.53",
   "date": "2026-12-16",
-  "notes": "v0.8.52 修一键更新：覆盖脚本以前按 python.exe 这个名字等主程序退出，机器上还跑着别的 python 工具时会永远等不到、60 秒后放弃；现在只认本工程的 app.main。上一版新增的「检查更新…」（文件菜单 / 关于）不变：查到新版可一键下载、解包、覆盖并重启，只换 app / assets / tools 与几个说明文件，runtime、projects、exports、config.json 不动。",
+  "notes": "v0.8.53 给 Agent 补两条剪片 op：transition（真叠化——本段尾部淡出、下一段提前入画，两段真重叠，dur=0 清掉；以前只能用 set_attr 写 xfade，成片是淡到黑再淡起）与 add_track（加 video/overlay/voice/bgm/caption 轨，画中画轨落在主视频上面）。顺带修掉交叉溶解一直掉 25% 亮度的老毛病（老段与新段各做一次 alpha 淡变，叠下来中点只有 0.5B+0.25A），界面上的叠化一起变正常；再让干跑 diff 能看见 xfade / xfade_dur / fade_in / fade_out 与几何七项（x / y / scale / rot / opacity / flip_h / flip_v —— 画中画那批 set_attr 以前回 applied=2 却 changed=[]，agent 看不见自己改了什么），state 的片段摘要补 xfade_dur，add_text 的 align 收中文别名（左/中/右 落盘成 left/center/right），MCP 说明书写明转场用法。",
   "page": "https://github.com/PigHoush/PigHoush-Cut/releases",
-  "zip": "https://codeload.github.com/PigHoush/PigHoush-Cut/zip/refs/tags/v0.8.52"
+  "zip": "https://codeload.github.com/PigHoush/PigHoush-Cut/zip/refs/tags/v0.8.53"
 }

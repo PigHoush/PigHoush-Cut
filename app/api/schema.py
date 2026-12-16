@@ -157,6 +157,9 @@ def clip_brief(clip: Clip) -> dict:
             "dur": clip.dur, "end": clip.end, "src_in": clip.src_in,
             "speed": round(float(clip.speed), 4), "gain": round(float(clip.gain), 2),
             "fx": clip.fx, "xfade": clip.xfade,
+            # v0.8.53：转场时长也进摘要 —— agent 读 state 就能判断"这段有没有转场、
+            # 多长"，不用再逐段 /v1/clip 拉全字段
+            "xfade_dur": int(clip.xfade_dur or 0),
             "muted": bool(clip.muted), "has_src": bool(clip.src)}
 
 

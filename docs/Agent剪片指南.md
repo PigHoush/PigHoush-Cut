@@ -92,7 +92,7 @@ curl -s -H "X-PigCut-Token: $TOK" "http://127.0.0.1:8799/v1/state?limit=50"
 
 ### 第 2 步 · 算 ops
 
-九条 op，见第 3 节速查表。一批最多 200 条，多了分批发。
+十一条 op，见第 3 节速查表。一批最多 200 条，多了分批发。
 
 ### 第 3 步 · 干跑（`dry_run`）
 
@@ -208,7 +208,7 @@ curl -s -X DELETE -H "X-PigCut-Token: $TOK" http://127.0.0.1:8799/v1/job/j3
 
 见第 5 节。
 
-## 3. 九条 op 速查
+## 3. 十一条 op 速查
 
 | op | 必填 | 可选 | 坑 |
 |---|---|---|---|
@@ -220,7 +220,12 @@ curl -s -X DELETE -H "X-PigCut-Token: $TOK" http://127.0.0.1:8799/v1/job/j3
 | `set_attr` | `clip_id` `attrs` | `lock` | 只能写白名单字段；写错字段名不是静默忽略，是 422 + 给出 `allowed` |
 | `set_param` | `clip_id` `path` | `value` 或 `keys`+`ease` | `keys` 是 `[{frame,value}]` 打关键帧；`path` 不在白名单直接拒 |
 | `fx` | `clip_id` | `stack` / `add` / `remove` | 认中文名也认代码；认不出报 422，**不会静默当原色** |
-| `add_text` | `text` `dur` | `at` `track` `style` | 只能进 `caption` 轨；`style` 只认 `size/color/outline/outline_color/align/bg`；一条最多 500 字 |
+| `add_text` | `text` `dur` | `at` `track` `style` | 只能进 `caption` 轨；`style` 只认 `size/color/outline/outline_color/align/bg`（`align` 收 left/center/right，也收 左/中/右）；一条最多 500 字 |
+| `transition` | `clip_id` | `kind`（默认 `dissolve`）`dur`（默认 12） | **真叠化**：本段尾部淡出 + 下一段提前入画淡入，两段重叠 `dur` 帧，整条时间线因此缩短。要求本段与同轨下一段**贴齐**；`dur=0` 清转场 |
+| `add_track` | `kind` | `tag` `name` | kind 取 `video`/`overlay`/`voice`/`bgm`/`caption`（`adjust` 得在界面加）；不写 `tag` 就按界面规则续号（V3/A3…），画中画轨落在主视频上面 |
+
+**转场别再用 `set_attr` 写 `xfade`**：字段能写进去，但没有"下一段提前入画"这个动作，成片是
+淡到黑再淡起（v0.8.53 实测第 99~111 帧，中间几帧两边都不像、整体发暗）。要叠化就走 `transition`。
 
 **参数名不统一，这是最容易写错的地方**：`add_text` 和 `split` 用 `at`；`move` / `trim` 用 `start` / `dur`；`insert_media` 用 `at` + `dur` + `src_in`。
 
@@ -230,6 +235,11 @@ curl -s -X DELETE -H "X-PigCut-Token: $TOK" http://127.0.0.1:8799/v1/job/j3
 - 整数：`x` `y` `fade_in` `fade_out` `xfade_dur`
 - 布尔：`muted` `flip_h` `flip_v` `reverse` `freeze` `border_on` `shadow_on` `beauty_face_on`
 - 字符串：`name` `note` `lut`；枚举：`blend`、`xfade`；对象：`text` `mask` `crop`
+
+干跑（`dry_run:true`）的 `changes.changed[].fields` 会把这些字段的前后值一并回给你，
+包括几何：`scale` / `x` / `y` / `rot` / `opacity` / `flip_h` / `flip_v`
+（例：`{"scale":[1.0,0.32],"x":[0,560],"y":[0,200]}`）。
+所以「干跑回 `changed: []`」现在能当真 —— 确实一个字段都没变；没动过的字段不会出现在里面。
 
 `text` 样式示例（实测通过）：
 
@@ -247,6 +257,8 @@ curl -s -X DELETE -H "X-PigCut-Token: $TOK" http://127.0.0.1:8799/v1/job/j3
 | `rev` / `rev_after` | 干跑时 `rev`=改前；真写时都=改后 |
 | `changes` | 增删改明细，`fields` 是 `旧值 新值`；超 200 条时 `truncated=true` |
 | `clips_created` | 新片段 `[{op_index,clip_id,track}]` |
+| `tracks_created` | 新轨道 `[{op_index,tag,kind,name,index}]`（v0.8.53，`add_track` 的回执） |
+| `transitions` | 转场回执 `[{op_index,clip_id,track,kind,dur,shift}]`（v0.8.53） |
 | `warnings` | 不致命但要知道的（比如 ripple 顺延了几段） |
 | `duration` | 改前/改后总时长（帧） |
 | `batch_id` | 这一批的账本号，撤销要用 |

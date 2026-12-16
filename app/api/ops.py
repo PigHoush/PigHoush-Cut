@@ -14,7 +14,9 @@ import dataclasses
 from pathlib import Path
 
 from ..io import probe
-from ..model.project import Clip, Project, Track
+from ..model.commands import plan_transition
+from ..model.project import (KIND_ORDER, Clip, Project, Track, XFADE_NAMES,
+                             insert_index, make_track)
 from .schema import (ApiError, _BOOL, _DICT, _ENUM, _INT_FIELDS, _NUM, _STR,
                      FX_CODES, clip_full, fx_code, project_rev, state_summary)
 
@@ -520,7 +522,10 @@ def _op_add_text(project: Project, op: dict, ctx: dict) -> None:
                 raise ApiError("unsupported", f"align 不认识：{val}",
                                {"field": "align", "value": val,
                                 "allowed": sorted(_TEXT_ALIGN)})
-            style[key] = s
+            # v0.8.53：渲染端（engine\subtitles.py）只认 left/center/right，
+            # 中文「左/中/右」以前原样落盘 → ASS 的 \an 查不到键就退回 2（居中），
+            # 写「左」也还是居中，静默失效。存盘统一成英文。
+            style[key] = {"左": "left", "中": "center", "右": "right"}.get(s, s)
 
     clash = _overlaps(track, at, dur)
     if clash:
@@ -535,6 +540,79 @@ def _op_add_text(project: Project, op: dict, ctx: dict) -> None:
     ctx["created"].append({"op_index": ctx["i"], "clip_id": clip.id, "track": track.tag})
 
 
+def _op_transition(project: Project, op: dict, ctx: dict) -> None:
+    """片段尾与同轨下一段之间加 / 改 / 清转场（v0.8.53）。
+
+    和界面上那颗转场下拉走的是同一条路：`plan_transition()` 算出要动谁，
+    然后真执行那条 `SetTransition` —— 也就是**本段尾部淡出、下一段提前入画
+    并淡入**，两段真的重叠 dur 帧，所以出来的是叠化而不是"淡到黑再淡起"。
+
+    v0.8.52 之前 agent 只能 `set_attr` 写 `xfade` 字段：字段对、但没有重叠，
+    成片是一段暗场（实测第 99~111 帧逐帧量：先变黑再到下一段）。这条 op 补的
+    就是这个洞。
+    """
+    clip, track = _clip(project, op.get("clip_id"))
+    if track.locked:
+        raise ApiError("validation_failed", f"{track.tag} 已锁定",
+                       {"field": "track", "value": track.tag})
+    kind = str(op.get("kind") or "dissolve").strip()
+    dur = _int(op, "dur", 12, lo=0, hi=10000)
+    cur = int(clip.xfade_dur) if clip.xfade else 0
+
+    cmd, why = plan_transition(project, track, clip, kind, dur)
+    if cmd is None:
+        raise ApiError("validation_failed", why,
+                       {"field": "dur" if "帧" in why else "clip_id",
+                        "value": dur, "clip_id": clip.id,
+                        "allowed": sorted(XFADE_NAMES)})
+    cmd.do()
+    shift = int(dur) - cur
+    if shift:
+        ctx["warnings"].append({
+            "op_index": ctx["i"],
+            "message": f"{track.tag} 上 {len(cmd.moved)} 段随转场前移 {shift} 帧"})
+    ctx.setdefault("transitions", []).append(
+        {"op_index": ctx["i"], "clip_id": clip.id, "track": track.tag,
+         "kind": kind if dur else "", "dur": int(dur), "shift": shift})
+
+
+# 允许 agent 造的轨道类型：调整层要同时铺一段片子，交给界面更省事
+_ADD_TRACK_KINDS = ("video", "overlay", "voice", "bgm", "caption")
+
+
+def _op_add_track(project: Project, op: dict, ctx: dict) -> None:
+    """加一条空轨（v0.8.53）：叠轨画中画、多轨人声、双语字幕都靠它。
+
+    参数：`kind`（video/overlay/voice/bgm/caption）、可选 `tag`（默认按同前缀
+    续号 V3/A3…）、可选 `name`。插入位置与界面「＋ 轨道」同一个函数
+    `insert_index()`，所以新轨落在同类轨下面，不会跑到字幕底下。
+    """
+    kind = str(op.get("kind") or "").strip()
+    if kind not in KIND_ORDER:
+        raise ApiError("unsupported", f"不认识的轨道类型：{kind}",
+                       {"field": "kind", "value": kind,
+                        "allowed": list(_ADD_TRACK_KINDS)})
+    if kind not in _ADD_TRACK_KINDS:
+        raise ApiError("unsupported",
+                       "调整层轨道要同时铺一段片段，请用界面「＋ 轨道 › 调整层」",
+                       {"field": "kind", "value": kind,
+                        "allowed": list(_ADD_TRACK_KINDS)})
+    track, idx = make_track(project, kind)
+    tag = str(op.get("tag") or "").strip()
+    if tag:
+        if project.find_track(tag) is not None:
+            raise ApiError("validation_failed", f"已经有这条轨道：{tag}",
+                           {"field": "tag", "value": tag})
+        track.tag = tag
+    name = str(op.get("name") or "").strip()
+    if name:
+        track.name = name
+    project.tracks.insert(idx, track)
+    ctx.setdefault("tracks", []).append(
+        {"op_index": ctx["i"], "tag": track.tag, "kind": track.kind,
+         "name": track.name, "index": idx})
+
+
 OPS = {
     "insert_media": _op_insert_media,
     "remove_clip": _op_remove_clip,
@@ -545,6 +623,8 @@ OPS = {
     "set_param": _op_set_param,
     "fx": _op_fx,
     "add_text": _op_add_text,
+    "transition": _op_transition,
+    "add_track": _op_add_track,
 }
 
 
@@ -560,7 +640,14 @@ def _commit(project: Project, fresh: Project) -> None:
 # 特效数、文字样式。关键帧 / 调色这些深字段不进 diff —— 它们是 set_param 的产物，
 # 原 op 本身就写清了改了什么，diff 里再铺一遍只会把回包撑大。
 _DIFF_FIELDS = ("tag", "start", "dur", "src_in", "name", "src",
-                "speed", "muted", "fx", "text")
+                "speed", "muted", "fx", "text",
+                # v0.8.53：转场 / 首尾淡变也进 diff —— 否则 `transition` 干跑
+                # 回一个 changes 全 0，agent 看不出这一步到底动了什么
+                "xfade", "xfade_dur", "fade_in", "fade_out",
+                # 几何也进 diff：`set_attr` 改缩放 / 位置 / 旋转 / 不透明度 / 翻转
+                # 以前干跑 changes 是空的（实测画中画写完 applied=2、changed=[]），
+                # agent 只能凭回执"相信"自己改对了，看不出从多少变成了多少
+                "x", "y", "scale", "rot", "opacity", "flip_h", "flip_v")
 _DIFF_CAP = 200          # 单类清单最多列这么多条，剩下的只给数量
 
 
@@ -575,6 +662,13 @@ def _clip_table(project: Project) -> dict:
                 "src": str(c.src or ""), "speed": round(float(c.speed), 4),
                 "muted": bool(c.muted), "fx": str(c.fx or ""),
                 "text": dict(c.text or {}),
+                "xfade": str(c.xfade or ""), "xfade_dur": int(c.xfade_dur or 0),
+                "fade_in": int(c.fade_in or 0), "fade_out": int(c.fade_out or 0),
+                # v0.8.53：几何字段（浮点统一取 4 位，避免 0.32000000001 这类脏 diff）
+                "x": int(c.x or 0), "y": int(c.y or 0),
+                "scale": round(float(c.scale), 4), "rot": round(float(c.rot), 3),
+                "opacity": round(float(c.opacity), 3),
+                "flip_h": bool(c.flip_h), "flip_v": bool(c.flip_v),
             }
     return out
 
@@ -667,6 +761,9 @@ def apply_ops(project: Project, ops, *, dry_run: bool = False,
         "rev_after": rev_after,
         "changes": changes,
         "clips_created": ctx["created"],
+        # v0.8.53：add_track / transition 这两个 op 不产片段，靠这两个键回执
+        "tracks_created": ctx.get("tracks", []),
+        "transitions": ctx.get("transitions", []),
         "warnings": ctx["warnings"],
         "duration": {"before": before_dur, "after": int(fresh.duration)},
         "fps": int(fresh.fps),

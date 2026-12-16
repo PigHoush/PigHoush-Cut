@@ -92,7 +92,7 @@ cd "<你的工程目录>"
 中途工程被别人改过会回 **409 `stale`**，重读状态重算即可，不会覆盖用户手上的改动。
 改错了不用逐条逆向：每批写操作都进账本，`/v1/history` 看批次、`/v1/undo` 回到某一批之前
 （这一批及其后一起丢）。
-完整流程、九条 op 速查、MCP 配置样例和错误码表见 `docs\Agent剪片指南.md`。
+完整流程、十一条 op 速查、MCP 配置样例和错误码表见 `docs\Agent剪片指南.md`。
 
 ```powershell
 # 先起服务，再起 MCP 壳（客户端以子进程方式拉起时用这条）
@@ -272,7 +272,9 @@ qss 是生成物：`assets/theme_dark.qss` / `theme_light.qss` 由 `tools/make_t
 
 完整的版本记录见 [CHANGELOG.md](CHANGELOG.md)。
 
-**最新：v0.8.52** 修一键更新等不到主程序退出 —— v0.8.51 的覆盖脚本用 `tasklist` 找 `python.exe`，可这台机器上常年挂着别的 python 工具（Tela / Chat Studio / Fly 各带解释器），`python.exe` 永远有人占着，于是每次都判「主程序没退」、等满 60 秒放弃——一键更新看着有、其实走不通。现在生成独立 `wait_<tag>.ps1`，按命令行认人：只认 `-m app.main` / `app\main.py`，或解释器落在本工程 `runtime\editor-python` 下，别的 python 工具一律不算。实测：只挂别的 python 时 exit 0（可覆盖）、起本工程解释器进程时 exit 1、停掉回 0。
+**最新：v0.8.53** 给 Agent 补两条真缺的 op —— 上一轮让 agent 纯走 `/v1` 剪一支 7 秒片，除了转场与加轨，其余全通；这两处不是"没做"，是**做了但用了会出错**：转场只能 `set_attr` 写 `xfade` 字段，字段写进去了却没有「下一段提前入画」这个动作，成片是淡到黑再淡起（纯色素材逐帧量：第 99 帧=A、103~111 帧两边都不像、整体发暗）。现在新增 `transition` op，直接复用界面的 `plan_transition()` —— 本段尾部淡出 + 下一段提前入画淡入，两段真重叠 `dur` 帧，`dur=0` 清掉；纯红接纯蓝、12 帧溶解，中点实测 RGB(125,0,126)（两色各半、亮度不掉）。顺带查出**叠化一直掉 25% 亮度**的真因：老段和新段各做了一次 alpha 淡出/淡入，叠下来是 `B·t + A·(1-t)² + 底·(t-t²)`，中点只有 0.5B+0.25A（同版早期实测 64,0,126；两支同图案素材中点均值 93 vs 两端 124）；改成只让新段 alpha 渐入、老段保持不透明后，图案素材中点 124.3 vs 124.1 —— 界面上的交叉溶解一起受益。另一条 `add_track` 复用 `make_track()`/`insert_index()`，能加 video/overlay/voice/bgm/caption 轨、按界面规则续号，画中画轨落在主视频上面，叠轨不再必须靠界面。顺带把 `xfade`/`xfade_dur`/`fade_in`/`fade_out` 与几何七项（`x`/`y`/`scale`/`rot`/`opacity`/`flip_h`/`flip_v`）纳入干跑 diff（以前这类改动 `changes` 回全 0，画中画那批 `set_attr` 就是 `applied=2、changed=[]`，agent 等于看不见自己改了什么），`state` 片段摘要补 `xfade_dur`，MCP 说明书写明「要叠化用 `transition`，别用 `set_attr` 写 `xfade`」。新增 `tools\\_test_api_transition.py` 46 项（含真渲量像素、几何改动进干跑 diff）；另修 `add_text` 的 `align` 中文别名（写「左」以前静默居中，因为渲染端只认 left/center/right）。
+
+**v0.8.52** 修一键更新等不到主程序退出 —— v0.8.51 的覆盖脚本用 `tasklist` 找 `python.exe`，可这台机器上常年挂着别的 python 工具（Tela / Chat Studio / Fly 各带解释器），`python.exe` 永远有人占着，于是每次都判「主程序没退」、等满 60 秒放弃——一键更新看着有、其实走不通。现在生成独立 `wait_<tag>.ps1`，按命令行认人：只认 `-m app.main` / `app\main.py`，或解释器落在本工程 `runtime\editor-python` 下，别的 python 工具一律不算。实测：只挂别的 python 时 exit 0（可覆盖）、起本工程解释器进程时 exit 1、停掉回 0。
 
 **v0.8.51** 检查更新 —— 以前换版只能自己上 GitHub 找包覆盖，程序根本不知道手上有哪一版、仓库有没有新版。文件菜单和「关于」里加「检查更新…」：读仓库根 `version.json`（拿不到退 API），查到新版显示版本号 / 日期 / 更新说明，点「立即更新并重启」就走完下载 → 解包 → 生成覆盖脚本 → 关程序 → 重启。只换 `app`/`assets`/`tools` 与几个说明文件，`runtime`（自带 Python、mpv、模型）、`projects`、`exports`、`config.json` 不碰；被覆盖的目录先备份到 `backups\update_<时间戳>\`，覆盖用 `xcopy` **不用 `/MIR`**（绝不删用户文件）。三道闸：解包校验 `ENGINE_TAG` 与清单一致、拒绝越界路径、zip 地址只认 GitHub 那几个域名（防「被改过的清单变成下载器」）。探测**三源链**（raw → releases/latest → tags），三条都失败时如实报「问不到」而不是冒充「已是最新」——实测本机匿名 API 常年 403 限流、jsdelivr 连不上，所以主路必须走 raw。`--check-update` 打一行 JSON 给脚本/Agent。
 

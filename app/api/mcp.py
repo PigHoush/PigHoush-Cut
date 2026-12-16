@@ -40,6 +40,12 @@ INSTRUCTIONS = """\
 
 【轨道】默认 5 条，`track` 字段填 **kind**，不是标签：
 video（V1）/ overlay（V2）/ caption（T1）/ voice（A1）/ bgm（A2）。
+轨道不够用 `add_track`（kind 取 video/overlay/voice/bgm/caption）加一条；
+新轨按界面的规则排号（V3/A3…），画中画轨落在主视频上面。
+
+【转场】要叠化就用 `transition`（`clip_id` + `kind` + `dur`），它会让本段尾部淡出、
+下一段提前入画淡入，两段真重叠；`dur=0` 清掉。**别用 `set_attr` 写 `xfade`** ——
+那样只有淡出淡入、没有重叠，成片是一段暗场。
 
 【推荐流程】
 1. `pigcut_version` 确认连得上，顺便看 `features` 里有没有 `if_rev`。
@@ -60,7 +66,7 @@ video（V1）/ overlay（V2）/ caption（T1）/ voice（A1）/ bgm（A2）。
 【硬规矩（违反会直接报错，别试）】
 - 一批 ops 是事务：任何一条不合法 → 整批拒绝，工程一个字节都不动。
 - 一批最多 200 条；再多分几批。
-- 不能删轨（只能删片段）。
+- 不能删轨（只能删片段）；要加轨走 `add_track`，调整层轨道得在界面里加。
 - 导出只能写 `runtime\\exports` 或白名单目录。
 - `pigcut_frame` 限流 1 次/秒，别连发。
 - 分析默认走 CPU（`allow_gpu=false`）；用户正在跑片时不要开 GPU。
