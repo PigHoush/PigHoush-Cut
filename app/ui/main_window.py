@@ -844,6 +844,8 @@ class MainWindow(QMainWindow):
         fmenu.addSeparator()
         # v0.8.43：把接口服务挂进 GUI —— 面板起服务，AI 改的就是手上这份工程
         fmenu.addAction("AI 接口服务…（MCP / HTTP）").triggered.connect(self._open_api_panel)
+        # v0.8.51：查新版 → 下载 → 覆盖 → 重启，一条路走完，不用再去 GitHub 手动找包
+        fmenu.addAction("检查更新…").triggered.connect(self._open_update)
         # v0.8.6：以前界面上看不到版本号，出问题时没法报「你用的是哪一版」
         fmenu.addAction("关于 PigHoush Cut…").triggered.connect(self._show_about)
         fmenu.aboutToShow.connect(self._refresh_cache_badge)
@@ -6108,7 +6110,25 @@ class MainWindow(QMainWindow):
         box.setTextFormat(Qt.RichText)
         box.setText(text)
         box.setStandardButtons(QMessageBox.Ok)
+        # v0.8.51：版本号旁边就能查新版，不用再翻菜单
+        chk = box.addButton("检查更新…", QMessageBox.ActionRole)
         box.exec()
+        if box.clickedButton() is chk:
+            self._open_update()
+
+    def _open_update(self):
+        """文件菜单 → 检查更新（v0.8.51）。"""
+        from .update_dialog import open_update_dialog
+        dlg = getattr(self, "_update_dlg", None)
+        try:
+            if dlg is not None and dlg.isVisible():
+                dlg.raise_()
+                dlg.activateWindow()
+                return dlg
+        except RuntimeError:                   # 已被 Qt 回收
+            self._update_dlg = None
+        self._update_dlg = open_update_dialog(self)
+        return self._update_dlg
 
     def _open_palette(self):
         """F1 / Ctrl+K：全局搜索。命令直接从现有菜单里现收，不另维护一份清单。"""

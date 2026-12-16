@@ -89,3 +89,4 @@ selftest.txt
 !tools/_test_caption_cues.py
 !tools/_test_silence_auto.py
 !tools/_test_assembly.py
+!tools/_test_update.py

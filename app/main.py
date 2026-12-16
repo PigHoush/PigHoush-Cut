@@ -15,6 +15,10 @@ def main() -> int:
         from app.engine.compositor import ENGINE_TAG
         print(ENGINE_TAG)
         return 0
+    if "--check-update" in sys.argv[1:]:
+        # 打一行 JSON 给脚本/Agent：ok / latest / has_update / error
+        from app.update import cli_check
+        return cli_check()
     if "--selftest" in sys.argv[1:]:
         from app.selfcheck import format_report, run_checks
         items = run_checks()

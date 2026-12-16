@@ -1,0 +1,7 @@
+{
+  "version": "v0.8.51",
+  "date": "2026-12-16",
+  "notes": "v0.8.51 检查更新：文件菜单与「关于」里加「检查更新…」，查到新版可一键下载、解包、覆盖并重启（只换 app / assets / tools 与几个说明文件，runtime、projects、exports、config.json 不动，被替换的目录先备份到 backups/update_时间戳/）。命令行：python -m app.main --check-update 打一行 JSON。",
+  "page": "https://github.com/PigHoush/PigHoush-Cut/releases",
+  "zip": "https://codeload.github.com/PigHoush/PigHoush-Cut/zip/refs/tags/v0.8.51"
+}

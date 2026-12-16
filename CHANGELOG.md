@@ -2,6 +2,61 @@
 
 按版本倒序。每条都带实测数字，不做「已优化」这类空话。
 
+### v0.8.51 · 检查更新 / 一键更新（2026-12-16）
+
+以前换版只有一条路：自己上 GitHub 找包、下载、解压、覆盖。用户手上是哪一版、仓库有没有新版，
+程序一概不知道。这一版补上产品化的最后一环——**「检查更新…」**（文件菜单 / 「关于」框里都有）。
+
+**1. 三源探测，问不到就说问不到**
+
+清单优先读仓库根 `version.json`（`raw.githubusercontent.com`，不占 API 配额）：
+拿不到退 `api.github.com/releases/latest`，再退 `tags` 取最大版本号。
+实测本机 GitHub 匿名 API **常年 403（rate limit 打满）**、`cdn.jsdelivr.net` 直接连不上，
+所以主路必须走 raw。三种都失败时 `ok=false` 并带上每一条的原因——
+**「问不到」不等于「已最新」**，这两件事混一起就会让用户以为自己是新版。
+
+**2. 更新只换代码，不动用户的东西**
+
+只覆盖 `app` / `assets` / `tools` 三个目录 + `启动 PigHoush Cut.bat` / `requirements.txt` /
+`README.md` / `CHANGELOG.md` / `version.json`。`runtime\`（自带 Python、mpv、模型）、
+`projects\`、`exports\`、`config.json` 一律不碰。被覆盖的目录先 `xcopy` 备份到
+`backups\update_<YYYYmmdd-HHMMSS>\`；覆盖用 `xcopy /E /I /Y` 而**不用 `/MIR`**——
+`/MIR` 会删掉包里没有的文件，等于拿更新删用户的插件。
+
+**3. 覆盖脚本在程序退出后才动手**
+
+下载 → 解包到 `runtime\updates\<tag>\` → 生成 `runtime\updates\apply_<tag>.cmd` →
+`DETACHED_PROCESS` 起脚本 → 自身退出。脚本先 `tasklist` 等主程序退出（最多 60s，
+等不到就报错退出、不硬覆盖），再备份、再覆盖、再 `start` 重启、最后自删。
+不用「运行中覆盖 pyd」这种运气活法。
+
+**4. 两道安全闸**
+
+- 解包时剥 GitHub 源码包那层顶层目录，拒绝 `..`、绝对路径、盘符；
+- 校验包内 `ENGINE_TAG` 与清单版本**一致**，不一致就拒——否则改过的清单能把任意版本塞进来；
+- 清单里的 zip 地址走白名单（`codeload.github.com` / `github.com` / `api.github.com` /
+  `objects.githubusercontent.com` / `github-releases.githubusercontent.com`，仅 https；
+  本机回环额外允许 http 给离线包）。没有白名单，这个功能就是个下载器。
+
+**5. 命令行入口**
+
+`--check-update` 打一行 JSON（`ok/current/latest/has_update/notes/date/zip/page/error`），
+脚本和 Agent 都能直接读；查到新版本退出码 0，查不到 1。
+
+**实测**
+
+- `tools\_test_update.py` **69/69**：版本比较（`v0.8.9 < v0.8.10` 按数字比）、清单归一、
+  白名单（含伪造成 `evil.com` 的清单）、本地 HTTP 四态（200 / 404 / 连不上 / 外站 zip）、
+  下载完整性（谎报 `Content-Length` 的断包必须报错且不留半成品）、解包剥顶层 / 越界 / 版本不符 /
+  缺 `compositor`、`.cmd` 内容断言（不含 `/MIR`、不含 `del /s`、有 `tasklist` 等待、有备份、有重启、自删）、
+  CLI 两种退出码、`version.json` 与 `ENGINE_TAG` 同步。
+- 真联网跑 `--check-update`：`"ok": false, "error": "检查失败（manifest: HTTP 404；api_release: HTTP 403；api_tags: HTTP 403）"`
+  ——因为 v0.8.51 还没推，raw 上还没有 `version.json`，API 又被限流。这正是设计意图：
+  失败要说清三条路各自怎么失败的，而不是冒充「已是最新」。推送后 raw 200 即生效。
+
+**没做**：启动时静默自动检查（现在只在打开窗口时查，免得起一次就发一次请求）；
+断点续传；差分更新（整包几个 MB，不值得）。
+
 ### v0.8.50 · 拼装层：转场 / 淡入淡出 / 统一微调（2026-12-16）
 
 一键成片的第三条短板。前两条（字幕、静音）解决「剪得对不对」，这条解决「像不像一支片子」：

@@ -18,6 +18,8 @@
 - `api_allow_write`   接口是否允许改工程（1/0，默认 1；面板上那个闸门的持久值）
 - `api_token`         接口令牌（一般留空：首次启动自动生成 32 位并落 runtime\\cache\\api_token.txt，不写本文件免得被提交；手填则以此为准；env PIGCUT_API_TOKEN 优先级最高）
 - `api_extra_roots`   接口允许读写的额外目录（数组，默认空；只开工程目录之外的素材盘时才填）
+- `update_manifest`  检查更新时读的版本清单（默认仓库根 version.json；换镜像/自建源时填）
+- `update_page`      「打开下载页」按钮的目标（默认 GitHub Releases）
 """
 from __future__ import annotations
 
@@ -44,6 +46,9 @@ DEFAULTS = {
     # ---- v0.8.46 接入范围与写权限持久化 ----
     "api_host": "127.0.0.1",     # 只给本机；0.0.0.0 = 局域网也能连（必须带令牌）
     "api_allow_write": 1,        # 面板「允许 AI 修改工程」的持久值
+    # ---- v0.8.51 检查更新 ----
+    "update_manifest": "",       # 版本清单地址（留空 = 仓库根 version.json 的 raw 地址）
+    "update_page": "",           # 「打开下载页」按钮的目标（留空 = Releases 页）
 }
 
 ENV_MAP = {
