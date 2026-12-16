@@ -87,16 +87,25 @@ def run(kind: str, *, project=None, fps: int = 25, src: str | None = None,
                                language=(p.get("language") or None),
                                report=report, flag=flag,
                                device=p.get("device"))
+        # 词级时间（whisper word_timestamps）默认不回，一条 1 分钟的口播光 words
+        # 就有上万字；要精确字幕的调用方（pipeline 的字幕段）显式带 words=1 才给。
+        want_words = bool(p.get("words"))
         segs = []
         for s in (d.get("segments") or []):
             txt = str(s.get("text") or "").strip()
             if not txt:
                 continue
-            segs.append({"start": round(float(s["start"]), 3),
-                         "end": round(float(s["end"]), 3), "text": txt})
+            seg = {"start": round(float(s["start"]), 3),
+                   "end": round(float(s["end"]), 3), "text": txt}
+            if want_words:
+                seg["words"] = [[round(float(w[0]), 3), round(float(w[1]), 3), str(w[2])]
+                                for w in (s.get("words") or [])
+                                if isinstance(w, (list, tuple)) and len(w) >= 3]
+            segs.append(seg)
         return {"kind": kind, "segments": segs, "count": len(segs),
                 "language": d.get("language"), "duration": d.get("duration"),
-                "model": d.get("model"), "cached": bool(d.get("cached"))}
+                "model": d.get("model"), "cached": bool(d.get("cached")),
+                "words": want_words}
 
     # silence
     spans = ai_jobs.detect_silence(wav,

@@ -197,7 +197,8 @@ def _transcribe(metas, fps: int, t_opts: dict, work: Path, report, flag=None) ->
             "transcript", fps=fps, src=m["path"],
             params={"model": t_opts.get("model"),
                     "language": (t_opts.get("language") or None),
-                    "device": (t_opts.get("device") or None)},
+                    "device": (t_opts.get("device") or None),
+                    "words": True},
             report=None, flag=flag, work=work / "wav")
         out.append((m, list(d.get("segments") or [])))
     return out
@@ -280,6 +281,75 @@ def _map_range(f0: int, f1: int, keep) -> list:
 
 
 # ---------------------------------------------------------------- 4. caption
+def _word_rows(words, pieces, fps: int) -> list:
+    """按词级时间把字幕块逐个落到 [起, 止]（秒）。
+
+    words 是 whisper 的 `[[start, end, word], ...]`；按字符数把块和词对上：
+    够 chars 就收口，所以块边界落在词边界上（中文里一个词通常是 1~2 个字）。
+    词表比正文短时，剩下的块用 0.4 s 兜底，不再乱猜时间。
+    """
+    rows, wi, n = [], 0, len(words)
+    for piece in pieces:
+        need, got, a, b = len(piece), 0, None, None
+        while wi < n and got < need:
+            w = words[wi]
+            wlen = max(1, len(str(w[2])))
+            if a is None:
+                a = float(w[0])
+            b = float(w[1])
+            got += wlen
+            wi += 1
+        if a is None:
+            a = rows[-1][1] if rows else 0.0
+            b = a + 0.4
+        rows.append((a, max(a, b), piece))
+    return rows
+
+
+def _cue_rows(seg, base: int, fps: int, src_frames: int, max_chars: int) -> list:
+    """一条 segment → 字幕块 [(起帧, 止帧, 文字)]（绝对时间轴帧）。
+
+    优先用词级时间（ai_jobs 的 word_timestamps）；没有词表、或词表字符数与正文
+    差得太多（老缓存来自别的引擎）就退回按字数均分 —— 以前就是这么算的。
+    """
+    t0 = max(0.0, float(seg.get("start") or 0.0))
+    t1 = min(src_frames / float(fps), float(seg.get("end") or 0.0))
+    text = str(seg.get("text") or "")
+    if t1 <= t0 or not text.strip():
+        return []
+    pieces = _split_text(text, max_chars)
+    if not pieces:
+        return []
+    f0 = base + _frames(t0, fps)
+    f1 = max(f0 + 1, base + _frames(t1, fps))
+
+    words = [w for w in (seg.get("words") or [])
+             if isinstance(w, (list, tuple)) and len(w) >= 3]
+    wchars = sum(len(str(w[2])) for w in words)
+    if words and wchars >= max(1, int(len(text) * 0.8)):
+        rows = _word_rows(words, pieces, fps)
+        if rows:
+            out = []
+            for a, b, t in rows:
+                fa = base + _frames(a, fps)
+                fb = max(fa + 1, base + _frames(b, fps))
+                if fa >= f1:                     # 词级时间越过了片段实际结束点
+                    continue
+                out.append((max(fa, f0), min(fb, f1), t))
+            if out:
+                return out
+
+    weight = sum(len(x) for x in pieces) or 1
+    span = max(1, f1 - f0)
+    rows, at = [], f0
+    for i, piece in enumerate(pieces):
+        share = max(1, int(round(span * len(piece) / weight)))
+        dur = share if i < len(pieces) - 1 else max(1, f1 - at)
+        rows.append((at, at + dur, piece))
+        at += dur
+    return rows
+
+
 def _caption_ops(segments, keep, fps: int, c_opts: dict) -> tuple:
     if not c_opts.get("enabled", True):
         return [], 0
@@ -294,37 +364,21 @@ def _caption_ops(segments, keep, fps: int, c_opts: dict) -> tuple:
         base = int(m["at"])
         src_frames = int(m["dur"])
         for s in segs:
-            t0 = max(0.0, float(s.get("start") or 0.0))
-            t1 = min(src_frames / float(fps), float(s.get("end") or 0.0))
-            if t1 <= t0:
-                continue
-            f0 = base + _frames(t0, fps)
-            f1 = max(f0 + 1, base + _frames(t1, fps))
-            text = str(s.get("text") or "")
-            pieces = _split_text(text, max_chars)
-            if not pieces:
-                continue
-            for (nf0, nf1) in _map_range(f0, f1, keep):
-                span = max(1, nf1 - nf0)
-                # 一块文字按字数均分时间，均分不出来的按 min_frames 兜
-                weight = sum(len(x) for x in pieces) or 1
-                at = nf0
-                for i, piece in enumerate(pieces):
-                    share = max(1, int(round(span * len(piece) / weight)))
-                    dur = share if i < len(pieces) - 1 else max(1, nf1 - at)
-                    rows.append((at, max(min_frames, dur), piece))
-                    at += max(min_frames, dur)
+            rows.extend(_cue_rows(s, base, fps, src_frames, max_chars))
 
     rows.sort(key=lambda r: r[0])
     ops, prev_end, dropped = [], 0, 0
-    for at, dur, text in rows:
-        at = max(at, prev_end)                       # 后一条不许压住前一条
-        if at >= _timeline_len(keep):
-            dropped += 1
-            continue
-        ops.append({"op": "add_text", "text": text, "at": at, "dur": max(1, dur),
-                    "track": "T1", "style": style})
-        prev_end = at + max(1, dur)
+    total = _timeline_len(keep)
+    for a, b, text in rows:
+        for (na, nb) in _map_range(a, max(a + 1, b), keep):
+            at = max(na, prev_end)                   # 后一条不许压住前一条
+            if at >= total:
+                dropped += 1
+                continue
+            dur = max(min_frames, nb - na)
+            ops.append({"op": "add_text", "text": text, "at": at, "dur": max(1, dur),
+                        "track": "T1", "style": style})
+            prev_end = at + max(1, dur)
     return ops, dropped
 
 

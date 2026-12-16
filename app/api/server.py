@@ -38,7 +38,7 @@ SSE_MAX_S = 1800.0        # 单条进度流最长挂多久，超时就发 end �
 
 # 能力清单（`/v1/version` 里回）：客户端据此判"这个版本能不能用 if_rev / 看 changes"，
 # 不用靠文档猜。只增不删。
-FEATURES = ("rev", "ops_diff", "if_rev", "batch_undo", "sse")
+FEATURES = ("rev", "ops_diff", "if_rev", "batch_undo", "sse", "analysis_words")
 
 MAX_BODY = 4 * 1024 * 1024        # 4 MB
 BAK_KEEP = 5
@@ -749,6 +749,8 @@ class ApiServer:
             "min_gap": self._num(query, "min_gap", 0.4, 0.05, 2.0),
             "model": (query.get("model") or None),
             "language": (query.get("language") or None),
+            # 词级时间按需给：默认不回，1 分钟口播的词表就有上千组（v0.8.48）
+            "words": str(query.get("words") or "0") in ("1", "true", "yes"),
             # 默认 CPU：本机常同时跑生成式任务，别抢显卡（显式给 allow_gpu=1 才上 CUDA）
             "device": "cuda" if str(query.get("allow_gpu") or "0") in ("1", "true") else "cpu",
         }

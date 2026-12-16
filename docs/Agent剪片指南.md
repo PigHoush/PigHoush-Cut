@@ -198,6 +198,12 @@ curl -s -X DELETE -H "X-PigCut-Token: $TOK" http://127.0.0.1:8799/v1/job/j3
 
 > 渲染吃 CPU/GPU。`h264`/`hevc` 是软件编码，纯 CPU；带 `_nvenc` 的才占显卡。机器上有别的活儿（比如 Tela 出片）时优先用软编，`/v1/analysis` 也把 `allow_gpu` 留在 `0`。
 
+**字幕要准，转写时带 `words=1`**。默认的 `transcript` 只回 `{start, end, text}`；带 `words=1`
+每个 segment 多一组 `words: [[起, 止, 词], …]`（3 位小数），回包顶层 `"words": true`
+（`/v1/version` 的 `features` 里有 `analysis_words`）。自己排字幕时用词边界切块，
+别拿整句时长按字数摊 —— 一键成片的流水线以前就是摊的，语速一不均第二块起就飘
+（v0.8.48 已改成走词级，实测同一段偏 21 帧 = 0.84 s）。
+
 ### 第 6 步 · 出问题就按批回退
 
 见第 5 节。
@@ -373,4 +379,4 @@ python -m app.main --pipeline runtime\cache\plan.json
 
 ---
 
-**改动记录**：v0.8.46 新增本文；2026-12-16 v0.8.47 取消会清半成品（§5 取消段）；2026-12-16 补第 5 步的实测样例（`POST /v1/render` 真出片、job 轮询、SSE 完整进度序列、DELETE 取消）。文中所有回包都是在 `runtime\cache\doc_demo\demo.otio`（`projects\存读演示.otio` 的副本）上起 `--api --port 8799` 实跑抓的。
+**改动记录**：v0.8.46 新增本文；2026-12-16 v0.8.48 补 `words=1` 与字幕切块口径（§2 第 5 步后）；2026-12-16 v0.8.47 取消会清半成品（§5 取消段）；2026-12-16 补第 5 步的实测样例（`POST /v1/render` 真出片、job 轮询、SSE 完整进度序列、DELETE 取消）。文中所有回包都是在 `runtime\cache\doc_demo\demo.otio`（`projects\存读演示.otio` 的副本）上起 `--api --port 8799` 实跑抓的。
