@@ -11,6 +11,33 @@
 
 ---
 
+## 下载
+
+成品在 [Releases](https://github.com/PigHoush/PigHoush-Cut/releases/latest) 页，两种装法任选其一：
+
+| 文件 | 体积（约） | 适合 |
+| --- | --- | --- |
+| `PigHoushCut-<版本>-win64-setup.exe` | 748 MiB | 想要开始菜单入口和卸载项，双击下一步到底。不弹 UAC，默认勾选核心 AI 模型 |
+| `PigHoushCut-<版本>-win64.zip` | 412 MiB | 免安装，解压双击 `PigHoushCut.exe`。模型要自己另放 |
+
+两个包都自带 FFmpeg、libmpv 与内置 Python，**不需要装 Python 和任何运行库**。同目录的 `.sha256` 用来校验：
+
+```powershell
+Get-FileHash .\PigHoushCut-<版本>-win64-setup.exe -Algorithm SHA256
+```
+
+**AI 模型是独立的，不跟版本走**：核心包（人脸检测 / 人声分离 / 字幕 small，485.6 MiB）与 medium 包（1348.1 MiB）在 [v0.8.1 的 Release](https://github.com/PigHoush/PigHoush-Cut/releases/tag/v0.8.1) 里，解压到程序根目录即可（包根就是 `runtime\models\`）。安装版已内置核心模型，免安装包需要自己下一次。
+
+装完自检：
+
+```powershell
+.\PigHoushCut.exe --selftest
+```
+
+安装版应显示 `合计 8 项，缺 0 项`；免安装包如果没放模型，显示 `缺 1 项` 是正常的——缺的只有 AI 模型，剪辑与导出不受影响。
+
+---
+
 ## 目录结构
 
 ```
@@ -139,12 +166,12 @@ pwsh -NoProfile -File tools\build_installer.ps1             # 复用已有冻结
 pwsh -NoProfile -File tools\build_installer.ps1 -NoModels   # 不带核心模型，setup 体积小一半
 ```
 
-产物 `runtime\build_installer\out\PigHoushCut-<版本>-win64-setup.exe`（v0.8.8 实测 784.2 MB / 747.9 MiB）。默认勾选「核心 AI 模型」（约 486 MB），装完 `--selftest` 就是 `合计 8 项，缺 0 项`；medium 模型仍按 [MODELS.md](MODELS.md) 单独放进 `runtime\models\whisper\medium`。
+产物 `runtime\build_installer\out\PigHoushCut-<版本>-win64-setup.exe`（v0.8.56 实测 784.5 MB / 748.2 MiB）。默认勾选「核心 AI 模型」（约 486 MB），装完 `--selftest` 就是 `合计 8 项，缺 0 项`；medium 模型仍按 [MODELS.md](MODELS.md) 单独放进 `runtime\models\whisper\medium`。
 
 静默装 / 静默卸（也用来做发布前验收）：
 
 ```powershell
-.\PigHoushCut-0.8.8-win64-setup.exe /VERYSILENT /DIR="D:\Apps\PigHoush Cut"
+.\PigHoushCut-<版本>-win64-setup.exe /VERYSILENT /DIR="D:\Apps\PigHoush Cut"
 & "D:\Apps\PigHoush Cut\unins000.exe" /VERYSILENT
 ```
 

@@ -2,6 +2,32 @@
 
 按版本倒序。每条都带实测数字，不做「已优化」这类空话。
 
+### 发版 v0.8.56 · 补上 v0.8.9 起的 21 个版本的正式包（2026-12-17）
+
+自 v0.8.8 之后 8 天里出了 21 个 tag（v0.8.9 → v0.8.56），只打了 tag、没建 Release，
+公开仓的 latest 一直停在 v0.8.8。本次补两件事：发布面补全 + 首次对整套冻结包做验收。
+
+**代码零改动**。发版前审计：`compileall` 全过（`app\` 89 个 py / 48,628 行）；
+静态审计 裸 `except:` 0、TODO/FIXME 0、无本机路径硬编码、`shell=True` 0、无 API Key
+（`config.json` 的 `api_token` 留空是设计，真令牌首次运行自动生成到
+`runtime\cache\api_token.txt`，不入库）；25 处 `subprocess` 逐点看过，全部有 `CREATE_NO_WINDOW`
+或走 `app\proc.py` 包装。全量回归 `tools\run_all_checks_timeout.ps1`：**168/168 exit=0，
+0 失败 0 超时，合计 1366 s**（`_smoke_*` 145 份 + `_test_*` 23 份，含 GUI 组）。
+
+**发布面三处**：README 顶部加「下载」段（安装版 / 免安装包怎么选、`.sha256` 校验、
+模型包与版本解耦指向 v0.8.1、装完 `--selftest` 判据）；静默安装命令里的 `0.8.8`
+换成 `<版本>` 占位；安装器体积实测值更新为 v0.8.56 的 784.5 MB / 748.2 MiB。
+
+**冻结包验收**（这轮首次做全）：
+- `build_frozen.ps1` → `PigHoushCut-0.8.56-win64.zip` **432,081,082 B**，自检 8 项缺 1（缺的就是
+  模型，免安装包不带模型，符合预期）
+- `build_installer.ps1` → `PigHoushCut-0.8.56-win64-setup.exe` **784,521,768 B**，ISCC 编译 655 s
+- 静默实装到 `D:\PigHoush Tools\_verify_cut856`：installer exit=0、模型 12 文件 530.7 MB、
+  `--selftest` **合计 8 项缺 0 项 exit=0**
+- 实装副本起界面：窗口标题 `PigHoush Cut`、常驻 169 MB、关窗后进程 0 残留
+
+未覆盖：真机长片导出全流程（改前改后无 diff，靠回归用例的导出断言兜）。
+
 ### v0.8.56 · 清单最后两步：宫格常驻解码、防抖吃代理、拼装默认值定稿（2026-12-16）
 
 功能缺口清单剩下的两条性能项，外加一条「把已经跑熟的数值定稿、让 agent 读得到」。
