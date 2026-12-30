@@ -1,4 +1,4 @@
-# PigHoush Cut · 安装器构建（Inno Setup 6 / ISCC）
+﻿# PigHoush Cut · 安装器构建（Inno Setup 6 / ISCC）
 #
 # 用法（PowerShell 7）：
 #   pwsh -NoProfile -File tools\build_installer.ps1                  # 复用已有冻结包目录

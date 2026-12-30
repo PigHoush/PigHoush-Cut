@@ -1,4 +1,4 @@
-# PigHoush Cut · 免安装包构建（PyInstaller onedir + 手工补资源 + 自检 + 打包 zip）
+﻿# PigHoush Cut · 免安装包构建（PyInstaller onedir + 手工补资源 + 自检 + 打包 zip）
 #
 # 用法（PowerShell 7）：
 #   pwsh -NoProfile -File tools\build_frozen.ps1

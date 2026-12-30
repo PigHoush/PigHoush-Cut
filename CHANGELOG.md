@@ -1,5 +1,11 @@
 # 变更记录 · PigHoush Cut
 
+## v0.8.58 · 2026-12-31 · 停止/构建脚本补 UTF-8 BOM（PS 5.1 下不再 ParserError）
+- 现象：双击对应「停止」bat（或构建脚本）在 PowerShell 5.1 下报解析错误；本机未安装 pwsh，bat 兜底走系统自带的 `powershell`。
+- 根因：脚本存为 UTF-8 无 BOM，5.1 按 GBK 解码中文，字符串里的引号/括号被咬断，`Parser.ParseFile` 直接报错（修前实测有错）。
+- 处理：`tools\_ai_fixture.ps1`、`tools\build_frozen.ps1`、`tools\build_installer.ps1`、`tools\build_models.ps1`、`tools\run_all_checks_timeout.ps1`、`tools\stop-cut.ps1` 前置 UTF-8 BOM（正文一字未改，仅 +3 字节）；修前/修后均用 5.1 解析器实测，改后 0 错误。
+- 顺带修 `.gitignore`：`!/tools/**` 白名单反转会盖掉 `*.bak-*` 排除，末尾补 `tools/*.bak*`，改前备份不再进工作区。
+
 ## v0.8.57 · 2026-12-30 · 补「停止」脚本，与启动配成一对
 - 新增 停止 PigHoush Cut.bat + tools\stop-cut.ps1。
 - 停止口径：按「可执行文件位于本工具目录下」判定，只结束本工具起的进程（含托管子服务），`config.json` 里的端口只用于报告与释放核对；`-DryRun` 只列不动。

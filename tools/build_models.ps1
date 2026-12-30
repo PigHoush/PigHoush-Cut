@@ -1,4 +1,4 @@
-# PigHoush Cut · 模型分包（core / medium 两个 zip，供免安装包补齐 AI 能力）
+﻿# PigHoush Cut · 模型分包（core / medium 两个 zip，供免安装包补齐 AI 能力）
 #
 # 用法（PowerShell 7）：
 #   pwsh -NoProfile -File tools\build_models.ps1

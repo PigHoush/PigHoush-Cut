@@ -1,4 +1,4 @@
-param(
+﻿param(
     [string]$Root = "D:\PigHoush Tools\PigHoush Cut",
     [int]$TimeoutSec = 180
 )

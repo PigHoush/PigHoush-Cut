@@ -95,3 +95,5 @@ selftest.txt
 !tools/_test_assembly.py
 !tools/_test_update.py
 !/.gitattributes
+# 改前备份（*.bak-*）不进仓库：上面的 !/tools/** 白名单会盖掉全局 *.bak-* 规则，这里补回排除
+*.bak*
