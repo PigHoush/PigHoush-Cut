@@ -1,5 +1,16 @@
 # 变更记录 · PigHoush Cut
 
+## v0.8.59 · 2026-12-31 · 运行时基础解释器内移：整目录拷到别的电脑也能起（只换基座，画面行为不变）
+
+- 本版把 `version.json` 与 `ENGINE_TAG` 一起跟到 **v0.8.59**：`ENGINE_TAG` 既参与更新包校验（解包时要比对清单版本），也进预览缓存签名，所以升级到本版后预览缓存会一次性重建；`--selftest` 已复跑 8 项全 OK。`version.json` 之前停在 v0.8.56（v0.8.57/v0.8.58 只发了 tag 没改清单），本版一并补齐，检查更新才不会把 0.8.56 当成最新。
+
+- 现象：新落成的可搬迁体检（`pighoush-family-dev\scripts\check-portability.ps1`）判 Cut **FAIL**：`runtime\editor-python` 是 venv 壳，`pyvenv.cfg` 的 `home` 指向 `D:\PigHoush Studio WebUI\PigHoush Chat Studio\python`。
+- 根因：当初建这个 venv 借的是 Chat Studio 的解释器，venv 只是壳（`Scripts\python.exe` + `pyvenv.cfg` + `Lib\site-packages`），真解释器在包外。本机两边都在，所以一直没暴露；把 Cut 目录单独拷到没有 Chat Studio 的机器，启动 bat 里的 `%~dp0runtime\editor-python\Scripts\python.exe` 直接起不来。
+- 处理：把 `PigHoush Fly\runtime\python`（3.13.11，与 venv 同补丁号、独立自带、270 MB / 6012 文件）整份拷到 `runtime\python`，再把 `pyvenv.cfg` 的 `home` / `executable` / `command` 三行改指包内新解释器；**venv 里的 128 个包一个没动**（PySide6 6.12 / numpy 2.5.5 / av 19.0.2 / onnxruntime / OpenCV 全在原处），不重装、不联网。
+- 校验：`runtime\editor-python\Scripts\python.exe` 的 `sys.base_prefix` 已是 `D:\PigHoush Tools\PigHoush Cut\runtime\python`；`-m app.main --selftest` **8 项全 OK、缺 0 项**（FFmpeg / ffprobe / libmpv / 模型包 / Qt / numpy / OpenCV / onnxruntime）；离屏 `-m app.main` 连跑 10 秒无 stderr、稳定在事件循环；体检脚本复跑 Cut 转 **OK**。
+- 换机还要不要改：**不用**，整个 `PigHoush Cut` 目录拷走即可（`runtime\python` 已在包内）。只剩 venv 通病：换盘符后若 venv 起不来，用包内 python 重建一次即可（包在，断网也能做）。
+- 备份：改前把 `pyvenv.cfg`、`Scripts\python.exe` 存到 `D:\PigHoush Studio WebUI\PigHoush Farm\cache\cut-runtime-bak-20261231-1311\`。
+
 ## v0.8.58 · 2026-12-31 · 停止/构建脚本补 UTF-8 BOM（PS 5.1 下不再 ParserError）
 - 现象：双击对应「停止」bat（或构建脚本）在 PowerShell 5.1 下报解析错误；本机未安装 pwsh，bat 兜底走系统自带的 `powershell`。
 - 根因：脚本存为 UTF-8 无 BOM，5.1 按 GBK 解码中文，字符串里的引号/括号被咬断，`Parser.ParseFile` 直接报错（修前实测有错）。
