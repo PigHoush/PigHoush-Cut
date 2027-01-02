@@ -1,5 +1,13 @@
 # 变更记录 · PigHoush Cut
 
+## v0.8.61 · 2027-01-02 · 补更新包打包脚本（update.zip + update.json 一键生成）
+
+- 现象：v0.8.60 已接入统一更新协议，但发版时还要手工准备更新 zip 与 update.json；Cut 仓库只有清单生成脚本，没有把源码按更新覆盖范围打成 zip 的脚本。
+- 根因：`tools\build-update-json.py` 只负责算 size / sha256 并写清单，未覆盖“从仓库取哪些文件、按什么顶层目录打包”的环节；Tela 由 `build-portable.ps1` 代劳，Cut 缺少对等物。
+- 处理：新增 `tools\build-update-zip.py`，按 `git ls-files` 取 `app` / `assets` / `tools` 与 `启动 PigHoush Cut.bat`、`requirements.txt`、`README.md`、`CHANGELOG.md`、`version.json`，打成顶层单目录 `PigHoush-Cut-<版本>/` 的更新包，再调用 `tools\build-update-json.py` 生成 `_dist\update.json`；版本号从 `version.json` 读取并与 `ENGINE_TAG` 强校验一致；`_dist/` 加入 `.gitignore`。`version.json`、`ENGINE_TAG`、README、CHANGELOG 一起升到 **v0.8.61**。
+- 验证：`runtime\editor-python\Scripts\python.exe tools\build-update-zip.py` 生成 `_dist\PigHoush-Cut-0.8.61-update.zip` 与 `_dist\update.json`；zip 顶层为单目录、含 `app/engine/compositor.py` 且 `ENGINE_TAG == v0.8.61`；`update.json` 可被 `app\update.py` 的清单解析接受；`tools\_test_update.py` 全量通过，`python -m app.main --selftest` 正常。
+- 回滚：改前备份在 `backups\20270102_updpack_before\`（`version.json`、`app__engine__compositor.py`、`README.md`、`CHANGELOG.md`、`.gitignore`）。
+
 ## v0.8.60 · 2027-01-02 · 内置更新接入统一协议清单（试点）
 
 - 现象：PigHoush WebUI 与桌面工具各自一套更新检查逻辑，Cut 只读仓库根 `version.json`（raw），下载只看 `Content-Length`，没有统一清单与端到端哈希校验；Release 里也没有 `update.json` 附件。

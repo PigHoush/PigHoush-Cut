@@ -80,6 +80,7 @@ tools/_*.txt
 *.log
 Thumbs.db
 desktop.ini
+_dist/
 
 !tools/_smoke_v083_multiface.py
 !tools/_shot_v0830.py

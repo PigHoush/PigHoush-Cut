@@ -1,7 +1,7 @@
 {
-  "version": "v0.8.60",
+  "version": "v0.8.61",
   "date": "2027-01-02",
-  "notes": "v0.8.60 内置更新接入统一更新协议（试点）：检查更新优先读 Release 附件 update.json（schema=1，校验 tool=cut / layer=desktop），读不到再退回旧 version.json 与 GitHub API；下载完按清单校验大小与 SHA256，不通过直接删掉 .part，不进入解包。外置更新器与国内镜像留到下一步。",
+  "notes": "v0.8.61 补内置更新包打包脚本（tools/build-update-zip.py）：按 git 已跟踪文件生成 PigHoush-Cut-<版本>-update.zip（app / assets / tools + 根文件），同时用 build-update-json.py 自算 size / sha256 生成 update.json；版本三处联动到 v0.8.61。",
   "page": "https://github.com/PigHoush/PigHoush-Cut/releases",
-  "zip": "https://codeload.github.com/PigHoush/PigHoush-Cut/zip/refs/tags/v0.8.60"
+  "zip": "https://codeload.github.com/PigHoush/PigHoush-Cut/zip/refs/tags/v0.8.61"
 }

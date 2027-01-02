@@ -272,7 +272,7 @@ qss 是生成物：`assets/theme_dark.qss` / `theme_light.qss` 由 `tools/make_t
 
 完整的版本记录见 [CHANGELOG.md](CHANGELOG.md)。
 
-**最新：v0.8.60** 内置更新接入统一协议清单（试点）—— 检查更新优先读 Release 附件 `update.json`（`schema=1`、`tool=cut`、`layer=desktop`），读不到再退回旧 `version.json` 与 GitHub API；下载完按清单校验 `size` 与 `sha256`，不符直接删掉 `.part` 不进入解包。清单生成脚本放 `tools\build-update-json.py`，协议与 schema 在 `D:\PigHoush Studio WebUI\_PigHoush Update Kit`。
+**最新：v0.8.61** 补内置更新包打包脚本 —— 新增 `tools\build-update-zip.py`，按 git 已跟踪文件把 `app` / `assets` / `tools` 与根文件打成顶层单目录的 `PigHoush-Cut-<版本>-update.zip`，再调用 `tools\build-update-json.py` 生成 `_dist\update.json`（size / sha256 自算）；版本号读取 `version.json` 并与 `ENGINE_TAG` 强校验一致。发版时先 `git add` 再运行脚本，产物在 `_dist\`。上一版 v0.8.60 已接入统一更新协议清单（检查更新优先读 Release 附件 `update.json`，校验 `size` / `sha256` 后解包）。
 
 **v0.8.59** 运行时基础解释器内移 —— `runtime\editor-python` 原来是借 Chat Studio 解释器的 venv 壳（`pyvenv.cfg` 的 `home` 指到另一个工程），把 Cut 目录单独拷到没有 Chat Studio 的机器上起不来。现在把独立自带的 Python 3.13.11 整份放进 `runtime\python`（270 MB / 6012 文件），只改 `pyvenv.cfg` 的 `home` / `executable` / `command` 三行指回包内，venv 里 128 个包一个没动、不重装不联网；`--selftest` **8 项全 OK、缺 0 项**，离屏连跑 10 秒无 stderr。同版把 `version.json` 与 `ENGINE_TAG` 跟到 **v0.8.59**（之前停在 0.8.56、v0.8.57/58 只发了 tag 没改清单），升级到本版后预览缓存会一次性重建。
 
