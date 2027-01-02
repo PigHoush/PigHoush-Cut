@@ -1,7 +1,7 @@
 {
-  "version": "v0.8.61",
+  "version": "v0.8.62",
   "date": "2027-01-02",
-  "notes": "v0.8.61 补内置更新包打包脚本（tools/build-update-zip.py）：按 git 已跟踪文件生成 PigHoush-Cut-<版本>-update.zip（app / assets / tools + 根文件），同时用 build-update-json.py 自算 size / sha256 生成 update.json；版本三处联动到 v0.8.61。",
+  "notes": "v0.8.62 顶栏/窗口图标换成 Cut 专属派生图标（剪刀剪胶片）；v0.8.61 补内置更新包打包脚本（tools/build-update-zip.py）：按 git 已跟踪文件生成 PigHoush-Cut-<版本>-update.zip（app / assets / tools + 根文件），同时用 build-update-json.py 自算 size / sha256 生成 update.json；版本三处联动到 v0.8.61。",
   "page": "https://github.com/PigHoush/PigHoush-Cut/releases",
-  "zip": "https://codeload.github.com/PigHoush/PigHoush-Cut/zip/refs/tags/v0.8.61"
+  "zip": "https://codeload.github.com/PigHoush/PigHoush-Cut/zip/refs/tags/v0.8.62"
 }

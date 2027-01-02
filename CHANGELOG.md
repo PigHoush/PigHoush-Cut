@@ -1,5 +1,13 @@
 # 变更记录 · PigHoush Cut
 
+## v0.8.62 · 2027-01-02 · 窗口/顶栏品牌图标换成 Cut 专属派生图标（剪刀剪胶片）
+
+- 现象：家族各工具顶栏/窗口原共用同一枚母版 logo（笔刷屋框 + 猪鼻），分不清是哪个工具。
+- 根因：各工具顶栏/窗口一直沿用基座母版图标拷贝，没有本工具专属版本，26px 高度下彼此分不清。
+- 处理：换成 `_PigHoush UI 基座\brand-icons\cut\` 派生的专属图标（屋框右侧伸出带齿孔胶片、右下角张开的剪刀正剪胶片；1600×1111 RGBA 透明底，黑墨 `icon.png` / 白墨 `icon-white.png`，沿用母版屋框且右上角留口）；替换 `assets\logo-black.png` / `assets\logo-white.png`（`app\ui\palette.py` 的 `LOGO` 指向与 `setWindowIcon` 逻辑未改）。引用路径、显示尺寸与主题切换逻辑都未改。
+- 校验：两个文件已换且 1600×1111 RGBA；`version.json`、`ENGINE_TAG`、`CHANGELOG.md` 联动为 v0.8.62
+- 换机还要不要改：不用。
+
 ## v0.8.61 · 2027-01-02 · 补更新包打包脚本（update.zip + update.json 一键生成）
 
 - 现象：v0.8.60 已接入统一更新协议，但发版时还要手工准备更新 zip 与 update.json；Cut 仓库只有清单生成脚本，没有把源码按更新覆盖范围打成 zip 的脚本。
