@@ -1,7 +1,7 @@
 {
-  "version": "v0.8.64",
+  "version": "v0.8.65",
   "date": "2027-01-02",
-  "notes": "v0.8.64 系统级图标二版：assets/app.ico 改品牌蓝渐变底白墨九档（窗口/任务栏/exe），app-light.ico 改白底深蓝黑墨；界面透明 logo 与顶栏槽位不变。",
+  "notes": "v0.8.65 系统级图标三版：assets/app.ico、app-light.ico 与快捷方式 ico 全部纯透明墨线（不用底色），墨迹放大到约 98% 满幅；界面透明 logo 不变。",
   "page": "https://github.com/PigHoush/PigHoush-Cut/releases",
   "zip": "https://codeload.github.com/PigHoush/PigHoush-Cut/zip/refs/tags/v0.8.63"
 }
