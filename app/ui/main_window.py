@@ -738,9 +738,9 @@ class MainWindow(QMainWindow):
 
         mark = QLabel()
         mark.setObjectName("LogoMark")
-        pm = QPixmap(str(pal.LOGO)).scaledToHeight(23, Qt.SmoothTransformation)
+        pm = QPixmap(str(pal.LOGO)).scaled(34, 34, Qt.KeepAspectRatio, Qt.SmoothTransformation)
         mark.setPixmap(pm)
-        mark.setFixedWidth(pm.width())
+        mark.setFixedSize(34, 34)
         mark.setAlignment(Qt.AlignCenter)
         lay.addWidget(mark)
         self._logo_mark = mark
@@ -5742,12 +5742,12 @@ class MainWindow(QMainWindow):
         if app is not None:
             app.setStyleSheet(text)          # 弹窗是顶层窗口，不吃主窗的 QSS
             _apply_palette(app)
-            if pal.LOGO.exists():
-                app.setWindowIcon(QIcon(str(pal.LOGO)))
+            if pal.APP_ICON.exists():
+                app.setWindowIcon(QIcon(str(pal.APP_ICON)))
         if hasattr(self, "_logo_mark") and pal.LOGO.exists():
-            pm = QPixmap(str(pal.LOGO)).scaledToHeight(23, Qt.SmoothTransformation)
+            pm = QPixmap(str(pal.LOGO)).scaled(34, 34, Qt.KeepAspectRatio, Qt.SmoothTransformation)
             self._logo_mark.setPixmap(pm)
-            self._logo_mark.setFixedWidth(pm.width())
+            self._logo_mark.setFixedSize(34, 34)
         for act in self._theme_menu.actions():
             act.setChecked(act.text() == pal.P["name"])
         self.update()
@@ -7665,8 +7665,8 @@ def run():
         key = str(qs.value("ui/theme") or "")
     pal.set_theme(key)
     setup_app(app)
-    if pal.LOGO.exists():
-        app.setWindowIcon(QIcon(str(pal.LOGO)))
+    if pal.APP_ICON.exists():
+        app.setWindowIcon(QIcon(str(pal.APP_ICON)))
     win = MainWindow()
     shot = None
     if "--shot" in sys.argv:
@@ -7736,5 +7736,4 @@ def run():
 
 if __name__ == "__main__":
     sys.exit(run())
-
 

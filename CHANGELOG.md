@@ -1,5 +1,11 @@
 # 变更记录 · PigHoush Cut
 
+## v0.8.63 · 2027-01-02 · 品牌图标换 Cut 新标（剪刀剪胶片稿）：顶栏透明标 34px 方槽，窗口/任务栏改圆角底 ico
+
+- 版本：`app/engine/compositor.py` 的 `ENGINE_TAG`、`version.json` 的 version/zip 同步 v0.8.61 → v0.8.63（`v0.8.62` 标签已被早先尝试占用）。
+- 处理：`assets\logo-white.png` / `logo-black.png` 换成基座 `brand-icons\cut` 派生的 256×256 透明墨线；顶栏 Logo 绘制从 `scaledToHeight(23)` 改为 34×34 固定方槽 `KeepAspectRatio` 居中（新标墨迹约 1.35:1，可见高度约 23px，与旧图观感一致）；`palette.py` 新增 `APP_ICON = assets\app.ico`，`main_window.py` 两处 `setWindowIcon` 改用圆角底九档 `app.ico`（深底白墨），顶栏仍用随主题切换的透明 `pal.LOGO`；另放 `app-light.ico`（浅底黑墨）与 `shortcut-white.ico` / `shortcut-black.ico`（快捷方式透明九档）；`tools\build_frozen.ps1` 与 `tools\build_installer.ps1` 不再用 Pillow 从 `logo-white.png` 现画 ico，改为直接复制 `assets\app.ico`。
+- 校验：`app\ui\palette.py`、`app\ui\main_window.py`、`app\engine\compositor.py` 均 `py_compile` 通过；`setWindowIcon` 两处均指向 `pal.APP_ICON`；`assets\app.ico` 为九档（16–256）圆角底图标。本仓根目录没有现成 exe，未在本机重跑 PyInstaller/Inno 打包；下次打包会直接内嵌新 `app.ico`。
+
 ## v0.8.61 · 2027-01-02 · 补更新包打包脚本（update.zip + update.json 一键生成）
 
 - 现象：v0.8.60 已接入统一更新协议，但发版时还要手工准备更新 zip 与 update.json；Cut 仓库只有清单生成脚本，没有把源码按更新覆盖范围打成 zip 的脚本。
@@ -3903,4 +3909,3 @@ v0.7.58 窄窗时把播控条上的总时长 / 整条时间轴 / 倍速 / 音量
 - 顶栏 / 播放条图标改为 MDL2 字体图标，解决 emoji 彩色字形问题。
 - 预览区改为 16:9 letterbox 自绘，避免拉伸变形。
 - 截图：`docs/U1_shot.png`（1920×1080，离屏渲染）。
-

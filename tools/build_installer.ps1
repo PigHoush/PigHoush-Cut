@@ -1,4 +1,4 @@
-﻿# PigHoush Cut · 安装器构建（Inno Setup 6 / ISCC）
+# PigHoush Cut · 安装器构建（Inno Setup 6 / ISCC）
 #
 # 用法（PowerShell 7）：
 #   pwsh -NoProfile -File tools\build_installer.ps1                  # 复用已有冻结包目录
@@ -68,14 +68,11 @@ if (-not $NoModels) {
     Get-ChildItem $stageModels -Filter "模型说明.txt" -Recurse | Remove-Item -Force -ErrorAction SilentlyContinue
 }
 
-# ---- 4. 图标：从品牌图现做（仓库不存 .ico）
+# ---- 4. 图标：直接用统一派生的圆角底九档 ico（assets\app.ico，来自 brand-kit）
 $ico = Join-Path $bi "pigcut.ico"
-& $py -c @"
-from PIL import Image
-Image.open(r'$Root\assets\logo-white.png').convert('RGBA').save(r'$ico', sizes=[(16,16),(24,24),(32,32),(48,48),(64,64),(128,128),(256,256)])
-print('ico ok')
-"@
-if ($LASTEXITCODE -ne 0) { throw "生成图标失败" }
+Copy-Item -LiteralPath (Join-Path $Root "assets\app.ico") -Destination $ico -Force
+if (-not (Test-Path $ico)) { throw "生成图标失败：缺少 assets\app.ico" }
+Write-Host "ico ok: $ico"
 
 # ---- 5. 写 .iss
 $iss = Join-Path $bi "pigcut.iss"

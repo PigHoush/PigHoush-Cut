@@ -1,4 +1,4 @@
-﻿# PigHoush Cut · 免安装包构建（PyInstaller onedir + 手工补资源 + 自检 + 打包 zip）
+# PigHoush Cut · 免安装包构建（PyInstaller onedir + 手工补资源 + 自检 + 打包 zip）
 #
 # 用法（PowerShell 7）：
 #   pwsh -NoProfile -File tools\build_frozen.ps1
@@ -49,16 +49,11 @@ foreach ($f in @("PigHoushCut.spec", "pigcut.ico", "selftest.txt")) {
     if (Test-Path $p) { Remove-Item -LiteralPath $p -Force }
 }
 
-# ---- 2. 图标：png → 多尺寸 ico（仓库里没有 .ico）
+# ---- 2. 图标：直接取统一派生的圆角底九档 ico（assets\app.ico，来自 brand-kit）
 $ico = Join-Path $build "pigcut.ico"
-& $py -c @"
-from PIL import Image
-src = r'$Root\assets\logo-white.png'
-im = Image.open(src).convert('RGBA')
-bg = Image.new('RGBA', im.size, (255, 255, 255, 0))
-im.save(r'$ico', sizes=[(16,16),(24,24),(32,32),(48,48),(64,64),(128,128),(256,256)])
-print('ico ok')
-"@
+Copy-Item -LiteralPath (Join-Path $Root "assets\app.ico") -Destination $ico -Force
+if (-not (Test-Path $ico)) { throw "缺少 assets\app.ico" }
+Write-Host "ico ok: $ico"
 
 # ---- 3. PyInstaller
 # 说明：app 内部的 mpv / onnxruntime / faster_whisper 都是函数内延迟 import，必须显式 hidden-import，

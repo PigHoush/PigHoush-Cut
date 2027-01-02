@@ -116,6 +116,7 @@ THEME = _pick()
 P = dict(THEMES[THEME])
 QSS = ROOT / "assets" / P["qss"]
 LOGO = ROOT / "assets" / P["logo"]
+APP_ICON = ROOT / "assets" / "app.ico"   # 窗口/任务栏/exe 用圆角底图标；LOGO 仍为界面透明标
 
 
 def set_theme(key: str) -> bool:
