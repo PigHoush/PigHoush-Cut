@@ -10,6 +10,7 @@
 """
 from __future__ import annotations
 
+import hashlib
 import io
 import json
 import os
@@ -76,6 +77,36 @@ try:
     ok(False, "缺 version 要抛错")
 except ValueError:
     ok(True, "缺 version 抛 ValueError")
+
+proto = {
+    "schema": 1, "tool": "cut", "layer": "desktop",
+    "version": "0.8.99", "tag": "v0.8.99",
+    "published_at": "2027-01-02T10:00:00+08:00", "notes": "协议清单说明",
+    "page": "https://github.com/PigHoush/PigHoush-Cut/releases/tag/v0.8.99",
+    "assets": {"update": {
+        "url": "https://github.com/PigHoush/PigHoush-Cut/releases/download/v0.8.99/PigHoush-Cut-0.8.99-update.zip",
+        "mirrors": [], "size": 123, "sha256": "a" * 64,
+    }},
+}
+pm = U._manifest_from(proto)
+eq(pm["latest"], "v0.8.99", "协议清单：版本归一为 v0.8.99")
+eq(pm["sha256"], "a" * 64, "协议清单：带上 sha256")
+eq(pm["size"], 123, "协议清单：带上 size")
+eq(pm["date"], "2027-01-02", "协议清单：published_at 取日期")
+eq(pm["notes"], "协议清单说明", "协议清单：notes 透传")
+for label, patch in (
+    ("schema!=1", {"schema": 2}),
+    ("tool 不对", {"tool": "tela"}),
+    ("layer 不对", {"layer": "webui"}),
+    ("sha256 不合法", {"assets": {"update": {**proto["assets"]["update"], "sha256": "xyz"}}}),
+    ("size 不合法", {"assets": {"update": {**proto["assets"]["update"], "size": 0}}}),
+):
+    badm = {**proto, **patch}
+    try:
+        U._manifest_from(badm)
+        ok(False, f"协议清单应拒：{label}")
+    except ValueError:
+        ok(True, f"协议清单拒绝：{label}")
 
 # ------------------------------------------------------------------ 3 地址白名单
 print("[3] 更新包地址白名单")
@@ -163,6 +194,29 @@ srv.routes["/evil.json"] = (200, {"Content-Type": "application/json"},
 res = U.check(srv.url("/evil.json"), timeout=3, current="v0.8.51", fallbacks=False)
 ok(not res["ok"], "清单里的外站 zip 地址被拒（不能变成下载器）")
 
+srv.routes["/protocol.json"] = (200, {"Content-Type": "application/json"},
+                                json.dumps(proto, ensure_ascii=False).encode())
+res = U.check(srv.url("/protocol.json"), timeout=3, current="v0.8.51", fallbacks=False)
+ok(res["ok"] and res["has_update"], "协议清单：查到 v0.8.99 比 v0.8.51 新")
+eq(res["source"], "manifest", "协议清单来源标 manifest")
+eq(res["sha256"], "a" * 64, "协议清单：check() 带回 sha256")
+eq(res["size"], 123, "协议清单：check() 带回 size")
+
+_old_release_manifest, _old_legacy_manifest = U.RELEASE_MANIFEST_URL, U.MANIFEST_URL
+try:
+    U.RELEASE_MANIFEST_URL = srv.url("/protocol.json")
+    U.MANIFEST_URL = srv.url("/nope.json")
+    res = U.check(timeout=3, current="v0.8.51", fallbacks=False)
+    ok(res["ok"] and res["source"] == "release_manifest",
+       "默认检查源优先 release_manifest（update.json）")
+    U.RELEASE_MANIFEST_URL = srv.url("/nope.json")
+    U.MANIFEST_URL = srv.url("/version.json")
+    res = U.check(timeout=3, current="v0.8.51", fallbacks=False)
+    ok(res["ok"] and res["latest"] == "v9.9.9" and res["source"] == "manifest",
+       "update.json 404 时退回旧 version.json")
+finally:
+    U.RELEASE_MANIFEST_URL, U.MANIFEST_URL = _old_release_manifest, _old_legacy_manifest
+
 # ------------------------------------------------------------------ 5 下载
 print("[5] download()：进度与完整性")
 payload = b"PK" + b"\x00" * 2048
@@ -175,6 +229,26 @@ p = U.download(srv.url("/ok.zip"), tmp / "ok.zip",
 eq(p.stat().st_size, len(payload), "落盘大小与内容一致")
 ok(any(d == len(payload) for d, _ in seen), "进度回调收到最终字节数")
 ok(not (tmp / "ok.zip.part").exists(), "成功时不留下 .part")
+
+payload_sha = hashlib.sha256(payload).hexdigest()
+p2 = U.download(srv.url("/ok.zip"), tmp / "ok-sha.zip", timeout=5,
+                expected_sha256=payload_sha, expected_size=len(payload))
+eq(p2.stat().st_size, len(payload), "带 sha256/size 校验：下载通过并落盘")
+try:
+    U.download(srv.url("/ok.zip"), tmp / "bad-sha.zip", timeout=5,
+               expected_sha256="0" * 64, expected_size=len(payload))
+    ok(False, "sha256 不符应报错")
+except ValueError as e:
+    ok("SHA256" in str(e), "sha256 不符报「SHA256 校验失败」")
+ok(not (tmp / "bad-sha.zip").exists() and not (tmp / "bad-sha.zip.part").exists(),
+   "sha256 不符不留下半成品")
+try:
+    U.download(srv.url("/ok.zip"), tmp / "bad-size.zip", timeout=5,
+               expected_sha256=payload_sha, expected_size=len(payload) + 1)
+    ok(False, "size 不符应报错")
+except IOError as e:
+    ok("大小不对" in str(e), "size 不符报「更新包大小不对」")
+ok(not (tmp / "bad-size.zip").exists(), "size 不符不留下半成品")
 
 srv.routes["/short.zip"] = (200, {"Content-Type": "application/zip",
                                   "Content-Length": "4096", "X-Lie-Length": "1"}, payload)

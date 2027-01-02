@@ -2,10 +2,11 @@
 
 分三段，各段都能单独用：
 
-1. `check()`   —— 问一句「有没有新版」。源是仓库根的 `version.json`（raw），
-   拿不到再退 GitHub API 的 releases/tags。**只读，不改任何文件。**
-2. `download()` —— 把新版源码包（codeload 的 tag zip）拉到 `runtime\\updates\\`，
-   有进度回调，大小对不上就当失败。
+1. `check()`   —— 问一句「有没有新版」。优先读 Release 附件 `update.json`（统一更新协议
+   schema=1），读不到再退仓库根 `version.json`（raw）与 GitHub API 的 releases/tags。
+   **只读，不改任何文件。**
+2. `download()` —— 把新版包拉到 `runtime\\updates\\`，有进度回调；清单带 `size` /
+   `sha256` 时下载完先校验，不符删掉 `.part` 直接失败。
 3. `stage()` / `write_apply_cmd()` / `launch_apply()` —— 解包到 `runtime\\updates\\<版本>\\`，
    校验 `ENGINE_TAG` 真的是这个版本，再生成一个 .cmd：备份要覆盖的文件 → 覆盖 →
    用 `启动 PigHoush Cut.bat` 把程序拉起来。
@@ -22,6 +23,7 @@
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -39,7 +41,12 @@ from .roots import ROOT
 
 REPO = "PigHoush/PigHoush-Cut"
 BRANCH = "main"
+# 统一更新协议：Release 附 update.json，检查源优先读它；旧源只在它不可用时兜底
+RELEASE_MANIFEST_URL = f"https://github.com/{REPO}/releases/latest/download/update.json"
 MANIFEST_URL = f"https://raw.githubusercontent.com/{REPO}/{BRANCH}/version.json"
+MANIFEST_TOOL = "cut"
+MANIFEST_LAYER = "desktop"
+_SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 PAGE_URL = f"https://github.com/{REPO}/releases"
 ZIP_TMPL = "https://codeload.github.com/{repo}/zip/refs/tags/{tag}"
 API_LATEST = f"https://api.github.com/repos/{REPO}/releases/latest"
@@ -115,12 +122,50 @@ def _get(url: str, timeout: float = 8.0) -> bytes:
         return r.read()
 
 
+def _release_manifest_from(data: dict) -> dict:
+    """解析统一更新协议 update.json（schema=1），只认本工具（cut / desktop）。"""
+    if data.get("schema") != 1:
+        raise ValueError(f"更新清单 schema 不认识：{data.get('schema')!r}")
+    if str(data.get("tool") or "") != MANIFEST_TOOL:
+        raise ValueError(f"更新清单不是给 {MANIFEST_TOOL} 的：{data.get('tool')!r}")
+    if str(data.get("layer") or "") != MANIFEST_LAYER:
+        raise ValueError(f"更新清单层级不对：{data.get('layer')!r}")
+    version = str(data.get("version") or "").strip().lstrip("v")
+    parse_ver(version)                         # 不合法的版本号直接抛 ValueError
+    assets = data.get("assets") or {}
+    upd = assets.get("update") if isinstance(assets, dict) else None
+    if not isinstance(upd, dict):
+        raise ValueError("更新清单缺少 assets.update")
+    zip_url = str(upd.get("url") or "").strip()
+    if not zip_url:
+        raise ValueError("更新清单缺少 assets.update.url")
+    sha256 = str(upd.get("sha256") or "").strip().lower()
+    if not _SHA256_RE.match(sha256):
+        raise ValueError("更新清单 sha256 不是 64 位小写十六进制")
+    try:
+        size = int(upd.get("size") or 0)
+    except (TypeError, ValueError) as e:
+        raise ValueError("更新清单 size 不是整数") from e
+    if size <= 0:
+        raise ValueError(f"更新清单 size 不合法：{size}")
+    page = str(data.get("page") or f"{PAGE_URL}/tag/v{version}").strip()
+    return {"latest": "v" + version,
+            "date": date_of(data)[:10],
+            "notes": str(data.get("notes") or "").strip(),
+            "zip": zip_url,
+            "sha256": sha256,
+            "size": size,
+            "page": page}
+
+
 def _manifest_from(data) -> dict:
-    """把 version.json / release JSON 归一成同一个形状。"""
+    """把 version.json / release JSON / update.json 归一成同一个形状。"""
     if isinstance(data, bytes):
         data = json.loads(data.decode("utf-8"))
     if not isinstance(data, dict):
         raise ValueError("清单不是对象")
+    if data.get("schema") is not None:
+        return _release_manifest_from(data)
     tag = str(data.get("version") or data.get("tag_name") or data.get("name") or "").strip()
     if not tag:
         raise ValueError("清单里没有 version")
@@ -183,11 +228,15 @@ def check(manifest_url: str | None = None, timeout: float = 8.0,
         except Exception:                      # noqa: BLE001 —— 配置坏了不该挡住检查
             manifest_url = None
     out = {"ok": False, "current": cur, "latest": "", "has_update": False,
-           "notes": "", "date": "", "zip": "", "page": page_default,
-           "source": "", "error": ""}
+           "notes": "", "date": "", "zip": "", "sha256": "", "size": 0,
+           "page": page_default, "source": "", "error": ""}
     errs: list[str] = []
 
-    cands = [("manifest", manifest_url or MANIFEST_URL)]
+    if manifest_url:
+        cands = [("manifest", manifest_url)]
+    else:
+        # 统一更新协议清单优先；旧的仓库根 version.json 与 API 只在它不可用时兜底
+        cands = [("release_manifest", RELEASE_MANIFEST_URL), ("manifest", MANIFEST_URL)]
     if fallbacks:
         # 清单拿不到时再问 API（会吃 GitHub 的匿名配额，所以不是首选）
         cands.append(("api_release", API_LATEST))
@@ -234,10 +283,13 @@ def updates_dir(root: Path | None = None) -> Path:
     return d
 
 
-def download(url: str, dest: Path, progress=None, timeout: float = 30.0) -> Path:
+def download(url: str, dest: Path, progress=None, timeout: float = 30.0,
+             expected_sha256: str = "", expected_size: int = 0) -> Path:
     """流式下载到 dest（先写 .part，成功才改名）。返回 dest。
 
     `progress(done, total)`：total 未知时给 0。
+    传了 `expected_sha256` / `expected_size` 时，下载完先校验再落成正式文件；
+    校验不过删掉 .part，绝不把损坏包交给解包器。
     """
     url = _safe_zip_url(url)
     dest = Path(dest)
@@ -247,6 +299,7 @@ def download(url: str, dest: Path, progress=None, timeout: float = 30.0) -> Path
     _current_url = url
     req = urllib.request.Request(url, headers={"User-Agent": UA})
     done = 0
+    hasher = hashlib.sha256()
     with _opener().open(req, timeout=timeout) as r, open(tmp, "wb") as f:
         total = int(r.headers.get("Content-Length") or 0)
         while True:
@@ -254,6 +307,7 @@ def download(url: str, dest: Path, progress=None, timeout: float = 30.0) -> Path
             if not chunk:
                 break
             f.write(chunk)
+            hasher.update(chunk)
             done += len(chunk)
             if progress:
                 progress(done, total)
@@ -264,6 +318,14 @@ def download(url: str, dest: Path, progress=None, timeout: float = 30.0) -> Path
     if done == 0:
         tmp.unlink(missing_ok=True)
         raise IOError("下载到 0 字节")
+    if expected_size and done != int(expected_size):
+        tmp.unlink(missing_ok=True)
+        raise IOError(f"更新包大小不对：收到 {done} 字节，清单写 {expected_size} 字节")
+    if expected_sha256:
+        got_sha = hasher.hexdigest().lower()
+        if got_sha != str(expected_sha256).strip().lower():
+            tmp.unlink(missing_ok=True)
+            raise ValueError("更新包 SHA256 校验失败，已放弃安装；请重试或挂代理后重新下载")
     tmp.replace(dest)
     return dest
 
@@ -467,7 +529,9 @@ def download_and_stage(info: dict, progress=None, root: Path | None = None) -> d
         raise ValueError(info.get("error") or "还没查到可用版本")
     tag = str(info["latest"])
     dest = updates_dir(root) / f"{tag}.zip"
-    download(info["zip"], dest, progress=progress)
+    download(info["zip"], dest, progress=progress,
+             expected_sha256=str(info.get("sha256") or ""),
+             expected_size=int(info.get("size") or 0))
     return apply_now(dest, tag, root)
 
 

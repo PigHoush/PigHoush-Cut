@@ -42,7 +42,9 @@ class _Worker(QThread):
             dest = update.updates_dir() / f"{tag}.zip"
             update.download(info["zip"], dest,
                             progress=lambda d, t: self.percent.emit(
-                                int(d * 100 / t) if t else 0))
+                                int(d * 100 / t) if t else 0),
+                            expected_sha256=str(info.get("sha256") or ""),
+                            expected_size=int(info.get("size") or 0))
             staged = update.stage(dest, tag)
             cmd = update.write_apply_cmd(staged, tag)
             self.done.emit({"ok": True, "version": tag, "staged": str(staged),

@@ -1,7 +1,7 @@
 {
-  "version": "v0.8.59",
-  "date": "2026-12-31",
-  "notes": "v0.8.56 按功能缺口清单收尾两步。①多机位宫格实时解码：以前每跟随一帧、每个机位各起一个 ffmpeg 抓一帧（3 路并发，一次跳转 3 个进程冷启动），现在每个机位一条常驻管道（scale 到 320 宽、15fps、rawvideo 走 pipe），按帧读、跳转只重开一次；任一路失败自动整体退回逐帧抓图，不会留半黑；关窗先停定时器再收流，不留孤儿 ffmpeg。宫格上多了「实时解码」勾选，关掉就回老路子。②防抖吃代理：vidstab 的位移矩阵是按被分析那张画面的像素算的，只缩 detect 会让矩阵对不上、画面系统性漂移，所以 detect 与 transform 一起缩到工作尺寸（config.stab_max_height，默认 1080，0=不限，夹到 ≥240），区域框同比缩；缓存键把工作高度拼进签名，免得 4K 旧缓存被当 720 结果用。实测 4K 6s 素材按 720 做防抖 3.8 秒出 1280×720。③一键成片的 assembly 默认值定稿（数值不动，仍是 v0.8.50 跑的 0.4s 溶解 / 0.5-0.6s 首尾 / grade off / 0.12s 音频淡变），并从 /v1/version 的 pipeline_defaults 给 agent 读，features 加 assembly_defaults，回包深拷贝不污染常量。新增 tools/_test_v0856_proxy.py 31 项（含 offscreen 起真宫格弹窗验两格出画、follow 仍实时、关窗收流）。",
+  "version": "v0.8.60",
+  "date": "2027-01-02",
+  "notes": "v0.8.60 内置更新接入统一更新协议（试点）：检查更新优先读 Release 附件 update.json（schema=1，校验 tool=cut / layer=desktop），读不到再退回旧 version.json 与 GitHub API；下载完按清单校验大小与 SHA256，不通过直接删掉 .part，不进入解包。外置更新器与国内镜像留到下一步。",
   "page": "https://github.com/PigHoush/PigHoush-Cut/releases",
-  "zip": "https://codeload.github.com/PigHoush/PigHoush-Cut/zip/refs/tags/v0.8.59"
+  "zip": "https://codeload.github.com/PigHoush/PigHoush-Cut/zip/refs/tags/v0.8.60"
 }

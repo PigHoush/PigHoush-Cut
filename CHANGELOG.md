@@ -1,5 +1,13 @@
 # 变更记录 · PigHoush Cut
 
+## v0.8.60 · 2027-01-02 · 内置更新接入统一协议清单（试点）
+
+- 现象：PigHoush WebUI 与桌面工具各自一套更新检查逻辑，Cut 只读仓库根 `version.json`（raw），下载只看 `Content-Length`，没有统一清单与端到端哈希校验；Release 里也没有 `update.json` 附件。
+- 根因：`app/update.py` 的 `_manifest_from()` 只认旧 `version.json` 形状，`check()` 默认首选 `MANIFEST_URL` 指向 raw；`download()` 没有 `sha256` / `size` 入参，下载完成的 `.part` 只比对传输长度。
+- 处理：`check()` 默认候选顺序改为 `RELEASE_MANIFEST_URL`（`releases/latest/download/update.json`）→ 旧 `MANIFEST_URL` → GitHub API；`_release_manifest_from()` 严格校验 `schema=1`、`tool=cut`、`layer=desktop`、`sha256`、`size`；`download()` 新增 `expected_sha256` / `expected_size`，校验失败删 `.part` 不落到正式文件；`download_and_stage()` 与 `app/ui/update_dialog.py` 的 `_Worker` 透传两个字段；新增 `tools/build-update-json.py`（与共享 UpdateKit 同一份）；`ENGINE_TAG`、`version.json` 一起升到 **v0.8.60**。
+- 验证：`runtime\editor-python\Scripts\python.exe tools\_test_update.py` → **94 PASS / 0 FAIL**（新增协议清单解析、坏字段拒绝、默认源优先/回退、`sha256`/`size` 校验与失败不留半成品用例）。
+- 回滚：改前备份在 `backups\20270102_updpilot_before\`（`app__update.py`、`app__ui__update_dialog.py`、`app__engine__compositor.py`、`version.json`、`README.md`、`CHANGELOG.md`、`tools___test_update.py`）。
+
 ## v0.8.59 · 2026-12-31 · 运行时基础解释器内移：整目录拷到别的电脑也能起（只换基座，画面行为不变）
 
 - 本版把 `version.json` 与 `ENGINE_TAG` 一起跟到 **v0.8.59**：`ENGINE_TAG` 既参与更新包校验（解包时要比对清单版本），也进预览缓存签名，所以升级到本版后预览缓存会一次性重建；`--selftest` 已复跑 8 项全 OK。`version.json` 之前停在 v0.8.56（v0.8.57/v0.8.58 只发了 tag 没改清单），本版一并补齐，检查更新才不会把 0.8.56 当成最新。
